@@ -142,6 +142,20 @@ pub fn list_dir(input: &str) -> Result<DirListing, String> {
     })
 }
 
+/// Directories a search refuses to descend into. Version-control metadata,
+/// build output and caches are slow and never what someone is looking for, and
+/// the pseudo filesystems can hang or loop. (The previous filter was a
+/// tautology that only ever skipped `node_modules`.)
+fn skip_search_dir(name: &str, depth: usize) -> bool {
+    if name.starts_with(".Trash") {
+        return true;
+    }
+    if matches!(name, ".git" | "node_modules" | ".cache" | "lost+found" | "snap") {
+        return true;
+    }
+    depth == 1 && matches!(name, "proc" | "sys" | "dev" | "run")
+}
+
 /// Recursive filename search below `root`. Bounded so huge trees stay fast.
 pub fn search(root: &str, query: &str, limit: usize) -> Result<Vec<Entry>, String> {
     let root_path = resolve(root);
@@ -156,9 +170,8 @@ pub fn search(root: &str, query: &str, limit: usize) -> Result<Vec<Entry>, Strin
         .follow_links(false)
         .into_iter()
         .filter_entry(|e| {
-            // Never descend into pseudo filesystems or the trash for speed.
-            let s = e.file_name().to_string_lossy();
-            !(e.depth() > 0 && (s == "node_modules" && e.path().components().count() > 0))
+            e.depth() == 0
+                || !skip_search_dir(&e.file_name().to_string_lossy(), e.depth())
         });
     for item in walker.flatten() {
         let name = item.file_name().to_string_lossy().to_lowercase();

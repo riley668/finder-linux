@@ -72,7 +72,13 @@ pub fn compress(paths: &[String], dest: &str) -> Result<String, String> {
     let made = target.to_string_lossy().to_string();
     undo::push(
         format!("Compress to “{}”", target.file_name().unwrap_or_default().to_string_lossy()),
-        UndoOp::Create { paths: vec![made.clone()] },
+        UndoOp::Create {
+            paths: vec![made.clone()],
+            repeat: Some(undo::Repeat::Compress {
+                paths: paths.to_vec(),
+                dest: dest.to_string(),
+            }),
+        },
     );
     Ok(made)
 }
@@ -202,7 +208,13 @@ pub fn extract(archive: &str, dest_dir: &str) -> Result<Vec<String>, String> {
 
     undo::push(
         format!("Extract “{}”", src.file_name().unwrap_or_default().to_string_lossy()),
-        UndoOp::Create { paths: created.clone() },
+        UndoOp::Create {
+            paths: created.clone(),
+            repeat: Some(undo::Repeat::Extract {
+                archive: archive.to_string(),
+                dest: dest_dir.to_string(),
+            }),
+        },
     );
     Ok(created)
 }

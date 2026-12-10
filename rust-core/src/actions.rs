@@ -56,7 +56,13 @@ pub fn create_dir(parent: &str, name: &str) -> Result<String, String> {
         _ => format!("“{}” could not be created: {}", target.display(), e),
     })?;
     let made = target.to_string_lossy().to_string();
-    undo::push(format!("New Folder “{}”", clean), UndoOp::Create { paths: vec![made.clone()] });
+    undo::push(
+        format!("New Folder “{}”", clean),
+        UndoOp::Create {
+            paths: vec![made.clone()],
+            repeat: Some(undo::Repeat::EmptyDirs { paths: vec![made.clone()] }),
+        },
+    );
     Ok(made)
 }
 
@@ -144,28 +150,67 @@ fn copy_tree(src: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Journal copies that did happen, with their sources so redo can replay them.
+/// Split out so a batch that fails halfway still records what it made instead of
+/// stranding those files un-undoable.
+fn record_copies(pairs: &[(String, String)]) {
+    if pairs.is_empty() {
+        return;
+    }
+    let label = if pairs.len() == 1 {
+        "Copy 1 item".to_string()
+    } else {
+        format!("Copy {} items", pairs.len())
+    };
+    undo::push(
+        label,
+        UndoOp::Create {
+            paths: pairs.iter().map(|(_, to)| to.clone()).collect(),
+            repeat: Some(undo::Repeat::Copy { pairs: pairs.to_vec() }),
+        },
+    );
+}
+
+fn record_moves(pairs: &[(String, String)]) {
+    if pairs.is_empty() {
+        return;
+    }
+    let label = if pairs.len() == 1 {
+        "Move 1 item".to_string()
+    } else {
+        format!("Move {} items", pairs.len())
+    };
+    undo::push(label, UndoOp::Move { pairs: pairs.to_vec() });
+}
+
 pub fn copy_paths(paths: &[String], dest: &str) -> Result<Vec<String>, String> {
     let dest_dir = resolve(dest);
     if !dest_dir.is_dir() {
         return Err("The destination is not a folder.".to_string());
     }
-    let mut made = Vec::new();
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    let mut failure: Option<String> = None;
     for p in paths {
         let src = resolve(p);
         if !src.exists() && !src.is_symlink() {
-            return Err(format!("“{}” can’t be found.", src.display()));
+            failure = Some(format!("“{}” can’t be found.", src.display()));
+            break;
         }
-        made.push(copy_one(&src, &dest_dir)?.to_string_lossy().to_string());
+        let from = src.to_string_lossy().to_string();
+        match copy_one(&src, &dest_dir) {
+            Ok(target) => pairs.push((from, target.to_string_lossy().to_string())),
+            Err(e) => {
+                failure = Some(e);
+                break;
+            }
+        }
     }
-    if !made.is_empty() {
-        let label = if made.len() == 1 {
-            "Copy 1 item".to_string()
-        } else {
-            format!("Copy {} items", made.len())
-        };
-        undo::push(label, UndoOp::Create { paths: made.clone() });
+    record_copies(&pairs);
+    let made: Vec<String> = pairs.into_iter().map(|(_, to)| to).collect();
+    match failure {
+        Some(e) => Err(e),
+        None => Ok(made),
     }
-    Ok(made)
 }
 
 pub fn move_paths(paths: &[String], dest: &str) -> Result<Vec<String>, String> {
@@ -175,16 +220,19 @@ pub fn move_paths(paths: &[String], dest: &str) -> Result<Vec<String>, String> {
     }
     let mut made = Vec::new();
     let mut pairs: Vec<(String, String)> = Vec::new();
+    let mut failure: Option<String> = None;
     for p in paths {
         let src = resolve(p);
         if !src.exists() && !src.is_symlink() {
-            return Err(format!("“{}” can’t be found.", src.display()));
+            failure = Some(format!("“{}” can’t be found.", src.display()));
+            break;
         }
         if src.is_dir() && (dest_dir == src || dest_dir.starts_with(&src)) {
-            return Err(format!(
+            failure = Some(format!(
                 "“{}” can’t be moved into itself.",
                 src.file_name().unwrap_or_default().to_string_lossy()
             ));
+            break;
         }
         if let Some(parent) = src.parent() {
             if parent == dest_dir.as_path() {
@@ -201,23 +249,28 @@ pub fn move_paths(paths: &[String], dest: &str) -> Result<Vec<String>, String> {
             }
             Err(_) => {
                 // Cross-device move: copy then remove.
-                let copied = copy_one(&src, &dest_dir)?;
-                remove_path(&src)?;
+                let copied = match copy_one(&src, &dest_dir) {
+                    Ok(copied) => copied,
+                    Err(e) => {
+                        failure = Some(e);
+                        break;
+                    }
+                };
+                if let Err(e) = remove_path(&src) {
+                    failure = Some(e);
+                    break;
+                }
                 let now = copied.to_string_lossy().to_string();
                 pairs.push((now.clone(), original));
                 made.push(now);
             }
         }
     }
-    if !pairs.is_empty() {
-        let label = if pairs.len() == 1 {
-            "Move 1 item".to_string()
-        } else {
-            format!("Move {} items", pairs.len())
-        };
-        undo::push(label, UndoOp::Move { pairs });
+    record_moves(&pairs);
+    match failure {
+        Some(e) => Err(e),
+        None => Ok(made),
     }
-    Ok(made)
 }
 
 fn remove_path(path: &Path) -> Result<(), String> {
@@ -240,6 +293,7 @@ fn remove_path(path: &Path) -> Result<(), String> {
 pub fn trash_paths(paths: &[String]) -> Result<usize, String> {
     let mut n = 0;
     let mut trashed: Vec<String> = Vec::new();
+    let mut failure: Option<String> = None;
     for p in paths {
         let src = resolve(p);
         if !src.exists() && !src.is_symlink() {
@@ -254,11 +308,21 @@ pub fn trash_paths(paths: &[String]) -> Result<usize, String> {
                 if src.parent().map(|x| x == Path::new("/")).unwrap_or(false) =>
             {
                 // The trash can't hold the filesystem root; refuse politely.
-                return Err("You can’t move the root of the filesystem to the Trash.".into());
+                failure = Some("You can’t move the root of the filesystem to the Trash.".into());
+                break;
             }
-            Err(e) => return Err(format!("“{}” could not be moved to the Trash: {}", src.display(), e)),
+            Err(e) => {
+                failure = Some(format!(
+                    "“{}” could not be moved to the Trash: {}",
+                    src.display(),
+                    e
+                ));
+                break;
+            }
         }
     }
+    // Journal whatever reached the Trash before the failure, so a partly
+    // completed batch can still be undone.
     if !trashed.is_empty() {
         let label = if trashed.len() == 1 {
             "Move to Trash".to_string()
@@ -267,7 +331,10 @@ pub fn trash_paths(paths: &[String]) -> Result<usize, String> {
         };
         undo::push(label, UndoOp::Trash { paths: trashed });
     }
-    Ok(n)
+    match failure {
+        Some(e) => Err(e),
+        None => Ok(n),
+    }
 }
 
 pub fn delete_paths(paths: &[String]) -> Result<usize, String> {
@@ -284,18 +351,26 @@ pub fn duplicate_path(path: &str) -> Result<String, String> {
     let parent = src.parent().ok_or_else(|| "Can’t duplicate this item.".to_string())?;
     let made = copy_one(&src, parent)?;
     let made = made.to_string_lossy().to_string();
-    undo::push("Duplicate".to_string(), UndoOp::Create { paths: vec![made.clone()] });
+    undo::push(
+        "Duplicate".to_string(),
+        UndoOp::Create {
+            paths: vec![made.clone()],
+            repeat: Some(undo::Repeat::Copy {
+                pairs: vec![(src.to_string_lossy().to_string(), made.clone())],
+            }),
+        },
+    );
     Ok(made)
 }
 
 pub fn empty_trash() -> Result<usize, String> {
-    trash::os_limited::list()
-        .map(|items| {
-            let n = items.len();
-            let _ = trash::os_limited::purge_all(items);
-            n
-        })
-        .map_err(|e| format!("The Trash could not be emptied: {}", e))
+    let items = trash::os_limited::list()
+        .map_err(|e| format!("The Trash could not be read: {}", e))?;
+    let n = items.len();
+    // Report a purge that failed instead of claiming the Trash is empty.
+    trash::os_limited::purge_all(items)
+        .map_err(|e| format!("The Trash could not be emptied: {}", e))?;
+    Ok(n)
 }
 
 /// Open a path with the desktop default application.

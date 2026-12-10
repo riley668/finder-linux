@@ -41,11 +41,32 @@ pub fn isolate(tag: &str) -> std::sync::MutexGuard<'static, ()> {
     guard
 }
 
+/// How to repeat an action that created things, recorded when the action runs
+/// so `redo` can replay it without guessing.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(tag = "repeat")]
+pub enum Repeat {
+    /// Copy these `(from, to)` pairs again.
+    Copy { pairs: Vec<(String, String)> },
+    /// Re-create these (empty) folders.
+    EmptyDirs { paths: Vec<String> },
+    /// Unpack this archive into this folder again.
+    Extract { archive: String, dest: String },
+    /// Compress these paths to this archive again.
+    Compress { paths: Vec<String>, dest: String },
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "op")]
 pub enum UndoOp {
     /// Paths this action created: delete them to undo.
-    Create { paths: Vec<String> },
+    Create {
+        paths: Vec<String>,
+        /// Absent in journals written before redo existed, and for actions
+        /// that cannot be replayed.
+        #[serde(default)]
+        repeat: Option<Repeat>,
+    },
     /// Moves: (where the item is now, where it came from).
     Move { pairs: Vec<(String, String)> },
     /// Renames: (current name, previous name).
@@ -61,6 +82,11 @@ pub struct UndoEntry {
     pub label: String,
     pub at: i64,
     pub op: UndoOp,
+}
+
+/// The redo stack lives beside the undo journal.
+fn redo_path() -> PathBuf {
+    journal_path().with_extension("redo.json")
 }
 
 fn journal_path() -> PathBuf {
@@ -98,10 +124,25 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+fn read_stack(path: PathBuf) -> Vec<UndoEntry> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn write_stack(path: PathBuf, entries: &[UndoEntry]) {
+    if let Ok(json) = serde_json::to_string_pretty(entries) {
+        let _ = fs::write(path, json);
+    }
+}
+
 /// Record an operation. No-op when there is nothing to undo.
+///
+/// Any new action invalidates the redo stack, exactly like a text editor.
 pub fn push(label: impl Into<String>, op: UndoOp) {
     let empty = match &op {
-        UndoOp::Create { paths } => paths.is_empty(),
+        UndoOp::Create { paths, .. } => paths.is_empty(),
         UndoOp::Move { pairs } => pairs.is_empty(),
         UndoOp::Rename { pairs } => pairs.is_empty(),
         UndoOp::Trash { paths } => paths.is_empty(),
@@ -110,6 +151,7 @@ pub fn push(label: impl Into<String>, op: UndoOp) {
         return;
     }
     let _guard = LOCK.lock();
+    write_stack(redo_path(), &[]);
     let mut entries = read();
     let id = entries.last().map(|e| e.id + 1).unwrap_or(1);
     entries.push(UndoEntry {
@@ -179,13 +221,133 @@ pub fn undo_last() -> Result<String, String> {
     outcome
 }
 
+/// Re-apply the operation that was last undone. Returns its label.
+pub fn redo_last() -> Result<String, String> {
+    let _guard = LOCK.lock();
+    SUPPRESS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let outcome = redo_entry();
+    SUPPRESS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    outcome
+}
+
+/// What a Ctrl+Shift+Z would re-apply, if anything.
+pub fn redo_peek() -> Option<UndoEntry> {
+    read_stack(redo_path()).last().cloned()
+}
+
+/// Copy a file or a whole tree, used to replay a copy.
+fn copy_any(from: &Path, to: &Path) -> Result<(), String> {
+    let meta = fs::symlink_metadata(from).map_err(|e| format!("{}: {}", from.display(), e))?;
+    if meta.is_dir() {
+        fs::create_dir_all(to).map_err(|e| format!("{}: {}", to.display(), e))?;
+        for item in fs::read_dir(from)
+            .map_err(|e| format!("{}: {}", from.display(), e))?
+            .flatten()
+        {
+            copy_any(&item.path(), &to.join(item.file_name()))?;
+        }
+        Ok(())
+    } else {
+        if let Some(parent) = to.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        fs::copy(from, to).map(|_| ()).map_err(|e| format!("{}: {}", to.display(), e))
+    }
+}
+
+/// Apply the operations again, in the order they originally happened.
+fn redo_apply(op: &UndoOp) -> Result<(), String> {
+    match op {
+        UndoOp::Create { paths, repeat } => {
+            let Some(kind) = repeat else {
+                return Err("That step can’t be repeated.".to_string());
+            };
+            match kind {
+                Repeat::Copy { pairs } => {
+                    for (from, to) in pairs {
+                        copy_any(Path::new(from), Path::new(to))?;
+                    }
+                }
+                Repeat::EmptyDirs { paths } => {
+                    for p in paths {
+                        fs::create_dir_all(p).map_err(|e| format!("{}: {}", p, e))?;
+                    }
+                }
+                Repeat::Extract { archive, dest } => {
+                    crate::archive::extract(archive, dest)?;
+                }
+                Repeat::Compress { paths, dest } => {
+                    crate::archive::compress(paths, dest)?;
+                }
+            }
+            let _ = paths;
+            Ok(())
+        }
+        UndoOp::Move { pairs } => {
+            for (current, original) in pairs {
+                if Path::new(current).exists() {
+                    continue;
+                }
+                if let Some(parent) = Path::new(current).parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                fs::rename(original, current)
+                    .map_err(|e| format!("Could not redo the move: {}", e))?;
+            }
+            Ok(())
+        }
+        UndoOp::Rename { pairs } => {
+            for (current, original) in pairs {
+                if Path::new(current).exists() || !Path::new(original).exists() {
+                    continue;
+                }
+                fs::rename(original, current)
+                    .map_err(|e| format!("Could not redo the rename: {}", e))?;
+            }
+            Ok(())
+        }
+        UndoOp::Trash { paths } => {
+            for p in paths {
+                let path = Path::new(p);
+                if path.exists() {
+                    trash::delete(path)
+                        .map_err(|e| format!("Could not redo: {}: {}", p, e))?;
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+fn redo_entry() -> Result<String, String> {
+    let mut redo = read_stack(redo_path());
+    let Some(entry) = redo.pop() else {
+        return Err("Nothing to redo.".to_string());
+    };
+    match redo_apply(&entry.op) {
+        Ok(()) => {
+            write_stack(redo_path(), &redo);
+            // It is undoable again, so it belongs back on the undo stack.
+            let mut entries = read();
+            entries.push(entry.clone());
+            write(&entries);
+            Ok(entry.label)
+        }
+        Err(e) => {
+            redo.push(entry);
+            write_stack(redo_path(), &redo);
+            Err(e)
+        }
+    }
+}
+
 fn undo_entry() -> Result<String, String> {
     let mut entries = read();
     let Some(entry) = entries.pop() else {
         return Err("Nothing to undo.".to_string());
     };
     let result = match &entry.op {
-        UndoOp::Create { paths } => {
+        UndoOp::Create { paths, .. } => {
             for p in paths {
                 remove_path(Path::new(p))?;
             }
@@ -223,6 +385,14 @@ fn undo_entry() -> Result<String, String> {
     match result {
         Ok(()) => {
             write(&entries);
+            // Remember how to put it back, so Ctrl+Shift+Z can redo it.
+            let mut redo = read_stack(redo_path());
+            redo.push(entry.clone());
+            if redo.len() > MAX_ENTRIES {
+                let drop = redo.len() - MAX_ENTRIES;
+                redo.drain(..drop);
+            }
+            write_stack(redo_path(), &redo);
             Ok(entry.label)
         }
         Err(e) => {
@@ -265,7 +435,7 @@ mod tests {
         fs::write(&a, b"x").unwrap();
 
         // create -> undo removes it
-        push("copy", UndoOp::Create { paths: vec![a.display().to_string()] });
+        push("copy", UndoOp::Create { paths: vec![a.display().to_string()], repeat: None });
         assert_eq!(undo_last().unwrap(), "copy");
         assert!(!a.exists());
 
@@ -294,12 +464,97 @@ mod tests {
     }
 
     #[test]
+    fn redo_replays_the_last_undo() {
+        let _iso = isolated("redo");
+        clear();
+        let dir = scratch("redo");
+        let a = dir.join("a.txt");
+        fs::write(&a, b"x").unwrap();
+        let copied = dir.join("a copy.txt");
+        fs::copy(&a, &copied).unwrap();
+        push(
+            "copy",
+            UndoOp::Create {
+                paths: vec![copied.display().to_string()],
+                repeat: Some(Repeat::Copy {
+                    pairs: vec![(a.display().to_string(), copied.display().to_string())],
+                }),
+            },
+        );
+
+        assert_eq!(undo_last().unwrap(), "copy");
+        assert!(!copied.exists(), "undo removes the copy");
+        assert_eq!(redo_peek().unwrap().label, "copy");
+
+        assert_eq!(redo_last().unwrap(), "copy");
+        assert!(copied.exists(), "redo puts the copy back");
+        assert_eq!(fs::read_to_string(&copied).unwrap(), "x");
+
+        // It is undoable again, and redo is exhausted afterwards.
+        assert_eq!(undo_last().unwrap(), "copy");
+        assert!(!copied.exists());
+        assert!(redo_peek().is_some());
+        let _ = fs::remove_dir_all(&dir);
+        clear();
+    }
+
+    #[test]
+    fn a_new_action_clears_the_redo_stack() {
+        let _iso = isolated("redo-clear");
+        clear();
+        let dir = scratch("redo-clear");
+        let made = dir.join("folder");
+        fs::create_dir_all(&made).unwrap();
+        push(
+            "mkdir",
+            UndoOp::Create {
+                paths: vec![made.display().to_string()],
+                repeat: Some(Repeat::EmptyDirs {
+                    paths: vec![made.display().to_string()],
+                }),
+            },
+        );
+        undo_last().unwrap();
+        assert!(redo_peek().is_some());
+        push(
+            "other",
+            UndoOp::Create { paths: vec!["/tmp/nope-redo".into()], repeat: None },
+        );
+        assert!(redo_peek().is_none(), "a new action invalidates redo");
+        let _ = fs::remove_dir_all(&dir);
+        clear();
+    }
+
+    #[test]
+    fn redo_renames_and_moves_again() {
+        let _iso = isolated("redo-rn");
+        clear();
+        let dir = scratch("redo-rn");
+        let a = dir.join("a.txt");
+        let b = dir.join("b.txt");
+        fs::write(&a, b"1").unwrap();
+        fs::rename(&a, &b).unwrap();
+        push(
+            "rename",
+            UndoOp::Rename {
+                pairs: vec![(b.display().to_string(), a.display().to_string())],
+            },
+        );
+        undo_last().unwrap();
+        assert!(a.exists() && !b.exists());
+        redo_last().unwrap();
+        assert!(b.exists() && !a.exists());
+        let _ = fs::remove_dir_all(&dir);
+        clear();
+    }
+
+    #[test]
     fn reports_empty_journal_and_keeps_order() {
         let _iso = isolated("order");
         clear();
         assert!(undo_last().is_err());
-        push("first", UndoOp::Create { paths: vec!["/tmp/nope-1".into()] });
-        push("second", UndoOp::Create { paths: vec!["/tmp/nope-2".into()] });
+        push("first", UndoOp::Create { paths: vec!["/tmp/nope-1".into()], repeat: None });
+        push("second", UndoOp::Create { paths: vec!["/tmp/nope-2".into()], repeat: None });
         assert_eq!(peek().unwrap().label, "second");
         assert_eq!(undo_last().unwrap(), "second");
         assert_eq!(peek().unwrap().label, "first");

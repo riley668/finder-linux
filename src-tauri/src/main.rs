@@ -7,7 +7,7 @@
 //! identically.
 
 use finder_core::{
-    actions, archive, listing,
+    actions, apps, archive, clipboard, listing,
     model::{DirListing, Entry, InfoReport, RecentFile, Volume},
     preview, rename, store, transfer, undo, volumes,
 };
@@ -28,7 +28,10 @@ fn mark(label: &str) {
 #[tauri::command]
 fn bootstrap() -> Value {
     mark("bootstrap: asked");
-    let out = finder_core::bootstrap::bootstrap("tauri");
+    // The first argument is the folder to open (the desktop entry passes `%U`,
+    // so double-clicking a folder in another app lands on that folder).
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let out = finder_core::bootstrap::bootstrap_with("tauri", &args);
     mark("bootstrap: answered");
     out
 }
@@ -201,6 +204,16 @@ fn undo_last_cmd() -> Result<String, String> {
 }
 
 #[tauri::command]
+fn redo_peek() -> Option<undo::UndoEntry> {
+    undo::redo_peek()
+}
+
+#[tauri::command]
+fn redo_last_cmd() -> Result<String, String> {
+    undo::redo_last()
+}
+
+#[tauri::command]
 fn rename_preview(paths: Vec<String>, rule: rename::RenameRule) -> Vec<rename::RenamePreview> {
     rename::preview(&paths, &rule)
 }
@@ -218,7 +231,10 @@ fn compress_cmd(paths: Vec<String>, dest: String) -> Result<String, String> {
 #[tauri::command]
 fn extract_cmd(paths: Vec<String>, dest: String) -> Result<Vec<String>, String> {
     let target = if dest.is_empty() {
-        listing::resolve(&paths[0])
+        let Some(first) = paths.first() else {
+            return Err("Nothing to extract.".to_string());
+        };
+        listing::resolve(first)
             .parent()
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default()
@@ -230,6 +246,29 @@ fn extract_cmd(paths: Vec<String>, dest: String) -> Result<Vec<String>, String> 
         created.extend(archive::extract(path, &target)?);
     }
     Ok(created)
+}
+
+/// Applications that can open this item, for the "Open With…" menu.
+#[tauri::command]
+fn apps_for_cmd(path: String) -> Vec<apps::AppEntry> {
+    apps::applications_for(&path)
+}
+
+#[tauri::command]
+fn open_with_cmd(path: String, app: String) -> Result<(), String> {
+    apps::open_with(&path, &app)
+}
+
+#[tauri::command]
+fn open_terminal_cmd(path: String) -> Result<(), String> {
+    apps::open_terminal(&path)
+}
+
+/// Put the selected paths on the desktop clipboard, so a paste elsewhere (a
+/// terminal, an editor) gives the path itself.
+#[tauri::command]
+fn copy_paths_cmd(paths: Vec<String>) -> Result<(), String> {
+    clipboard::copy_paths(&paths)
 }
 
 /// Open a file with the desktop's default application and remember it.
@@ -298,6 +337,10 @@ fn main() {
             mount_volume_cmd,
             unmount_volume_cmd,
             open_entry,
+            apps_for_cmd,
+            open_with_cmd,
+            open_terminal_cmd,
+            copy_paths_cmd,
             conflicts_cmd,
             transfer_cmd,
             job_status,
@@ -305,6 +348,8 @@ fn main() {
             job_forget,
             undo_peek,
             undo_last_cmd,
+            redo_peek,
+            redo_last_cmd,
             rename_preview,
             rename_apply,
             compress_cmd,

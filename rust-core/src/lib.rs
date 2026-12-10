@@ -5,7 +5,9 @@
 //! browser and what runs in the desktop window is literally the same code.
 
 pub mod actions;
+pub mod apps;
 pub mod archive;
+pub mod clipboard;
 pub mod rename;
 pub mod bootstrap;
 pub mod listing;

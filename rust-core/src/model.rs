@@ -62,6 +62,8 @@ pub struct InfoReport {
     pub target: Option<String>,
     pub size: u64,
     pub items: Option<usize>,
+    /// True when the folder walk hit its budget, so `size`/`items` are a floor.
+    pub partial: bool,
     pub created: i64,
     pub modified: i64,
     pub accessed: i64,

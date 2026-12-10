@@ -1,10 +1,11 @@
 //! Quick Look support: text snippets, base64 payloads and Get Info metadata.
 
-use crate::listing::{count_items, resolve};
+use crate::listing::resolve;
 use crate::model::{kind_label, millis, mime_for, InfoReport};
 use base64::Engine;
 use std::fs;
 use std::io::Read;
+use std::path::Path;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 const TINY: u64 = 32 * 1024;
@@ -75,6 +76,38 @@ fn mode_string(mode: u32) -> String {
     s
 }
 
+/// Recursive size and item count below `path`, for Get Info.
+///
+/// Bounded by `budget` entries so a folder holding a million files answers in
+/// well under a second instead of freezing the window. Returns
+/// `(bytes, entries, complete)`.
+fn tree_size(path: &Path, budget: usize) -> (u64, usize, bool) {
+    let mut bytes = 0u64;
+    let mut count = 0usize;
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(read) = fs::read_dir(&dir) else { continue };
+        for item in read.flatten() {
+            if count >= budget {
+                return (bytes, count, false);
+            }
+            // Never follow a symlink: it would double count, or loop forever.
+            let Ok(meta) = fs::symlink_metadata(item.path()) else { continue };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                count += 1;
+                stack.push(item.path());
+            } else {
+                count += 1;
+                bytes += meta.len();
+            }
+        }
+    }
+    (bytes, count, true)
+}
+
 fn lookup_id(file: &str, id: u32) -> Option<String> {
     let text = fs::read_to_string(file).ok()?;
     for line in text.lines() {
@@ -108,6 +141,12 @@ pub fn info(input: &str, tags: Vec<String>) -> Result<InfoReport, String> {
     } else {
         None
     };
+    // One walk, reused for both numbers.
+    let (tree_bytes, tree_count, tree_complete) = if is_dir {
+        tree_size(&path, 200_000)
+    } else {
+        (0, 0, true)
+    };
     Ok(InfoReport {
         path: path.to_string_lossy().to_string(),
         name: path
@@ -119,11 +158,12 @@ pub fn info(input: &str, tags: Vec<String>) -> Result<InfoReport, String> {
         is_symlink,
         target,
         size: if is_dir {
-            0
+            tree_bytes
         } else {
             followed.as_ref().map(|m| m.len()).unwrap_or(0)
         },
-        items: if is_dir { count_items(&path) } else { None },
+        items: if is_dir { Some(tree_count) } else { None },
+        partial: is_dir && !tree_complete,
         created: millis(meta.created()),
         modified: millis(meta.modified()),
         accessed: millis(meta.accessed()),

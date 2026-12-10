@@ -109,6 +109,7 @@ struct Ctx<'a> {
     cancelled: &'a AtomicBool,
     status: &'a Mutex<JobStatus>,
     mode: ConflictMode,
+    kind: JobKind,
 }
 
 impl Ctx<'_> {
@@ -127,15 +128,24 @@ impl Ctx<'_> {
         }
     }
 
-    fn bump(&self, field: &str) {
+    /// Record one finished top-level item. Called exactly once per item, so
+    /// `done` can never run past `total` (it used to be bumped twice for every
+    /// skip and every replace).
+    fn count(&self, field: &str) {
         if let Ok(mut s) = self.status.lock() {
             match field {
                 "copied" => s.copied += 1,
                 "skipped" => s.skipped += 1,
-                "replaced" => s.replaced += 1,
                 _ => {}
             }
             s.done += 1;
+        }
+    }
+
+    /// Note an overwrite. Does not advance `done`; the item's own `count` does.
+    fn note_replaced(&self) {
+        if let Ok(mut s) = self.status.lock() {
+            s.replaced += 1;
         }
     }
 
@@ -226,27 +236,54 @@ fn unique_path(dir: &Path, name: &str) -> PathBuf {
     crate::actions::unique_path(dir, name)
 }
 
+/// What happened to one top-level item.
+///
+/// `Skipped` must stay distinct from `Done`: the caller uses it to decide
+/// whether the item may be recorded for undo and whether a move may delete its
+/// source. Collapsing the two used to delete the user's file.
+enum Outcome {
+    /// Copied or moved to this path; `replaced` says a destination was clobbered.
+    Done { target: PathBuf, replaced: bool },
+    /// Left alone because the destination already existed (or it was a move
+    /// onto itself). Nothing was written and the source is untouched.
+    Skipped,
+}
+
 /// Copy or move one top-level item into `dest_dir`, honouring the conflict mode.
-fn transfer_one(src: &Path, dest_dir: &Path, ctx: &Ctx) -> Result<PathBuf, String> {
+fn transfer_one(src: &Path, dest_dir: &Path, ctx: &Ctx) -> Result<Outcome, String> {
     let name = src
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .ok_or_else(|| format!("Can’t read “{}”.", src.display()))?;
     let mut target = dest_dir.join(&name);
 
-    if target.exists() && target != src {
+    // Writing an item over itself is never right: `copy_file` opens the
+    // destination with `File::create`, which truncates, so copying a file into
+    // the folder it already lives in used to leave it at zero bytes. Finder's
+    // behaviour for a copy is to land beside it as "name copy"; a move onto
+    // itself is a no-op.
+    if target == src || src.parent() == Some(dest_dir) {
+        if ctx.kind == JobKind::Move {
+            return Ok(Outcome::Skipped);
+        }
+        target = unique_path(dest_dir, &name);
+    }
+
+    let mut replaced = false;
+    if target.exists() {
         match ctx.mode {
-            ConflictMode::Skip => {
-                ctx.bump("skipped");
-                return Ok(target);
-            }
+            ConflictMode::Skip => return Ok(Outcome::Skipped),
             ConflictMode::Replace => {
+                // Never delete the file we are about to read from.
+                if target == src {
+                    return Ok(Outcome::Skipped);
+                }
                 let _ = if target.is_dir() {
                     fs::remove_dir_all(&target)
                 } else {
                     fs::remove_file(&target)
                 };
-                ctx.bump("replaced");
+                replaced = true;
             }
             ConflictMode::Rename => target = unique_path(dest_dir, &name),
         }
@@ -266,7 +303,7 @@ fn transfer_one(src: &Path, dest_dir: &Path, ctx: &Ctx) -> Result<PathBuf, Strin
         ctx.set_current(src);
         copy_file(src, &target, ctx)?;
     }
-    Ok(target)
+    Ok(Outcome::Done { target, replaced })
 }
 
 /// Start a background job and return its id immediately.
@@ -309,8 +346,9 @@ pub fn start(
             cancelled: &cancelled,
             status: &status,
             mode,
+            kind,
         };
-        let mut created: Vec<String> = Vec::new();
+        let mut created: Vec<(String, String)> = Vec::new();
         let mut moved_pairs: Vec<(String, String)> = Vec::new();
         let mut error: Option<String> = None;
 
@@ -326,25 +364,42 @@ pub fn start(
                 continue;
             }
             match transfer_one(&src, &dest_dir, &ctx) {
-                Ok(target) => {
+                Ok(Outcome::Skipped) => {
+                    // The destination was kept. Nothing was written, so nothing
+                    // is recorded for undo and a move must leave its source be.
+                    ctx.count("skipped");
+                }
+                Ok(Outcome::Done { target, replaced }) => {
+                    if replaced {
+                        ctx.note_replaced();
+                    }
                     if kind == JobKind::Copy {
-                        created.push(target.to_string_lossy().to_string());
-                        ctx.bump("copied");
+                        created.push((
+                            src.to_string_lossy().to_string(),
+                            target.to_string_lossy().to_string(),
+                        ));
                     } else {
                         moved_pairs.push((
                             target.to_string_lossy().to_string(),
                             src.to_string_lossy().to_string(),
                         ));
-                        // Remove the source only once the copy is in place.
-                        if target != src {
-                            let _ = if src.is_dir() {
-                                fs::remove_dir_all(&src)
-                            } else {
-                                fs::remove_file(&src)
-                            };
+                        // Remove the source only once the copy is in place, and
+                        // say so if it cannot be removed rather than losing it
+                        // silently later.
+                        if let Err(e) = if src.is_dir() {
+                            fs::remove_dir_all(&src)
+                        } else {
+                            fs::remove_file(&src)
+                        } {
+                            error = Some(format!(
+                                "“{}” was copied but could not be removed: {}",
+                                src.display(),
+                                e
+                            ));
+                            break;
                         }
-                        ctx.bump("copied");
                     }
+                    ctx.count("copied");
                 }
                 Err(e) if e == "cancelled" => break,
                 Err(e) => {
@@ -373,7 +428,13 @@ pub fn start(
                 JobKind::Move => format!("Move {} item(s)", moved_pairs.len()),
             };
             match kind {
-                JobKind::Copy if !created.is_empty() => undo::push(label, UndoOp::Create { paths: created }),
+                JobKind::Copy if !created.is_empty() => undo::push(
+                    label,
+                    UndoOp::Create {
+                        paths: created.iter().map(|(_, to)| to.clone()).collect(),
+                        repeat: Some(undo::Repeat::Copy { pairs: created }),
+                    },
+                ),
                 JobKind::Move if !moved_pairs.is_empty() => {
                     undo::push(label, UndoOp::Move { pairs: moved_pairs })
                 }
@@ -548,6 +609,120 @@ mod tests {
         forget(&id);
         let _ = fs::remove_dir_all(&dir);
         undo::clear();
+    }
+
+    /// A move answered "Skip" must leave the source alone. It used to delete
+    /// it after copying nothing, which lost the user's file outright.
+    #[test]
+    fn skip_mode_move_keeps_the_source() {
+        let _iso = isolated("skip-move");
+        undo::clear();
+        let dir = scratch("skip-move");
+        let dest = dir.join("dest");
+        fs::create_dir_all(&dest).unwrap();
+        let src = dir.join("keep.txt");
+        fs::write(&src, b"IMPORTANT USER DATA").unwrap();
+        fs::write(dest.join("keep.txt"), b"old").unwrap();
+
+        let id = start(
+            JobKind::Move,
+            vec![src.to_string_lossy().to_string()],
+            dest.to_string_lossy().to_string(),
+            ConflictMode::Skip,
+        )
+        .unwrap();
+        let s = wait(&id);
+        assert_eq!(s.phase, "done");
+        assert_eq!(s.skipped, 1);
+        assert_eq!(fs::read_to_string(&src).unwrap(), "IMPORTANT USER DATA");
+        assert_eq!(fs::read_to_string(dest.join("keep.txt")).unwrap(), "old");
+        // Nothing happened, so there is nothing to undo.
+        assert!(undo::peek().is_none());
+        forget(&id);
+        let _ = fs::remove_dir_all(&dir);
+        undo::clear();
+    }
+
+    /// A skipped copy must not be journalled as "created", or undoing it would
+    /// delete a file the user already had.
+    #[test]
+    fn skip_mode_copy_is_not_undoable() {
+        let _iso = isolated("skip-undo");
+        undo::clear();
+        let dir = scratch("skip-undo");
+        let dest = dir.join("dest");
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(dir.join("a.txt"), b"new").unwrap();
+        let existing = dest.join("a.txt");
+        fs::write(&existing, b"USER FILE THAT WAS ALREADY HERE").unwrap();
+
+        let id = start(
+            JobKind::Copy,
+            vec![dir.join("a.txt").to_string_lossy().to_string()],
+            dest.to_string_lossy().to_string(),
+            ConflictMode::Skip,
+        )
+        .unwrap();
+        wait(&id);
+        assert!(undo::peek().is_none());
+        assert!(existing.exists(), "the pre-existing file must survive");
+        assert_eq!(fs::read_to_string(&existing).unwrap(), "USER FILE THAT WAS ALREADY HERE");
+        forget(&id);
+        let _ = fs::remove_dir_all(&dir);
+        undo::clear();
+    }
+
+    /// Copying a file into the folder it already lives in must not truncate it.
+    #[test]
+    fn copy_into_its_own_folder_does_not_truncate() {
+        let _iso = isolated("same-folder");
+        undo::clear();
+        let dir = scratch("same-folder");
+        let src = dir.join("data.txt");
+        fs::write(&src, b"PRECIOUS CONTENT").unwrap();
+
+        let id = start(
+            JobKind::Copy,
+            vec![src.to_string_lossy().to_string()],
+            dir.to_string_lossy().to_string(),
+            ConflictMode::Rename,
+        )
+        .unwrap();
+        let s = wait(&id);
+        assert_eq!(s.phase, "done");
+        assert_eq!(fs::read_to_string(&src).unwrap(), "PRECIOUS CONTENT");
+        // Finder's behaviour: the copy lands beside it.
+        assert_eq!(fs::read_to_string(dir.join("data copy.txt")).unwrap(), "PRECIOUS CONTENT");
+        forget(&id);
+        let _ = fs::remove_dir_all(&dir);
+        undo::clear();
+    }
+
+    /// `done` must never exceed `total`, whatever the conflict mode.
+    #[test]
+    fn progress_never_overshoots() {
+        let _iso = isolated("progress");
+        let dir = scratch("progress");
+        let dest = dir.join("dest");
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(dir.join("a.txt"), b"new").unwrap();
+        fs::write(dest.join("a.txt"), b"old").unwrap();
+
+        for mode in [ConflictMode::Skip, ConflictMode::Replace, ConflictMode::Rename] {
+            let id = start(
+                JobKind::Copy,
+                vec![dir.join("a.txt").to_string_lossy().to_string()],
+                dest.to_string_lossy().to_string(),
+                mode,
+            )
+            .unwrap();
+            let s = wait(&id);
+            assert_eq!(s.total, 1, "total items");
+            assert_eq!(s.done, 1, "done for {:?}", mode);
+            assert!(s.done <= s.total);
+            forget(&id);
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
