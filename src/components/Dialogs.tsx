@@ -4,7 +4,7 @@ import { api } from "../lib/api";
 import { EntryIcon } from "./EntryIcon";
 import { TAG_COLORS } from "../lib/types";
 import { basename, formatFullDate, formatSize } from "../lib/format";
-import type { Entry, InfoReport, RenamePreview, RenameRule } from "../lib/types";
+import type { AppEntry, Entry, InfoReport, RenamePreview, RenameRule } from "../lib/types";
 import { errorText } from "../store";
 import { createPortal } from "react-dom";
 
@@ -57,6 +57,8 @@ export function Dialogs() {
         <BatchRenameSheet onClose={close} />
       ) : dialog.kind === "compress" ? (
         <CompressSheet onClose={close} />
+      ) : dialog.kind === "openWith" ? (
+        <OpenWithSheet path={dialog.path ?? ""} onClose={close} />
       ) : (
         <ErrorSheet onClose={close} />
       )}
@@ -393,6 +395,63 @@ function BatchRenameSheet({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** "Open With…" — every application that claims this file's type. */
+function OpenWithSheet({ path, onClose }: { path: string; onClose: () => void }) {
+  const s = useStore();
+  const [apps, setApps] = useState<AppEntry[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEscape(onClose);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .appsFor(path)
+      .then((list) => !cancelled && setApps(list))
+      .catch((e) => !cancelled && setError(errorText(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, [path]);
+
+  const choose = (app: AppEntry) => {
+    onClose();
+    void api
+      .openWith(path, app.file)
+      .then(() => s.refresh())
+      .catch((e) => s.toast(errorText(e), "error"));
+  };
+
+  return (
+    <div className="sheet" onMouseDown={(e) => e.stopPropagation()}>
+      <h2>Open With</h2>
+      <p className="mono" style={{ marginTop: -8 }}>
+        {basename(path)}
+      </p>
+      {error ? (
+        <p>{error}</p>
+      ) : !apps ? (
+        <p>Looking for applications…</p>
+      ) : apps.length === 0 ? (
+        <p>No application on this system claims this file type.</p>
+      ) : (
+        <div className="app-list">
+          {apps.map((app) => (
+            <button key={app.id} className="app-row" onClick={() => choose(app)}>
+              <span className="truncate">{app.name}</span>
+              {app.exact ? <span className="app-tag">Recommended</span> : null}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="sheet-actions">
+        <button className="btn" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** "Compress “docs”" — choose a name and a format. */
 function CompressSheet({ onClose }: { onClose: () => void }) {
   const s = useStore();
@@ -522,7 +581,9 @@ function InfoSheet({ paths, onClose }: { paths: string[]; onClose: () => void })
             <dt>Size</dt>
             <dd>
               {info.is_dir
-                ? `${info.items ?? 0} items`
+                ? `${(info.items ?? 0).toLocaleString()} items · ${formatSize(info.size)}${
+                    info.partial ? " (at least)" : ""
+                  }`
                 : `${formatSize(info.size)} (${info.size.toLocaleString()} bytes)`}
             </dd>
             <dt>Where</dt>

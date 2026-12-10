@@ -12,10 +12,20 @@ import type {
   ViewMode,
   Volume,
 } from "./lib/types";
-import { sortEntries } from "./lib/format";
+import { basename, sortEntries } from "./lib/format";
 
 export interface DialogState {
-  kind: "newFolder" | "rename" | "info" | "goto" | "error" | "confirm" | "conflict" | "batchRename" | "compress";
+  kind:
+    | "newFolder"
+    | "rename"
+    | "info"
+    | "goto"
+    | "error"
+    | "confirm"
+    | "conflict"
+    | "batchRename"
+    | "compress"
+    | "openWith";
   title?: string;
   message?: string;
   path?: string;
@@ -64,6 +74,33 @@ export const blankTab = (cwd: string): TabState => ({
 });
 
 const PREFS_KEY = "finder.prefs.v1";
+/** Which tabs were open last time, so a relaunch lands where you left off. */
+const SESSION_KEY = "finder.session.v1";
+
+interface Session {
+  tabs: string[];
+  active: number;
+}
+
+function readSession(): Session | null {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Session;
+    if (!Array.isArray(parsed?.tabs) || !parsed.tabs.length) return null;
+    return { tabs: parsed.tabs.filter((t) => typeof t === "string"), active: parsed.active | 0 };
+  } catch {
+    return null;
+  }
+}
+
+function writeSession(tabs: string[], active: number) {
+  try {
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tabs, active }));
+  } catch {
+    /* storage may be unavailable; the session simply is not restored */
+  }
+}
 /**
  * The clipboard lives in localStorage, not just in memory: every Finder window
  * is a separate webview in Tauri (and a separate tab in the browser), so an
@@ -111,6 +148,7 @@ export type Prefs = {
   groupBy: GroupBy;
   iconSize: number;
   showHidden: boolean;
+  foldersOnTop: boolean;
   sidebarWidth: number;
   singleClickOpen: boolean;
   autoMount: boolean;
@@ -126,6 +164,7 @@ export const DEFAULT_PREFS: Prefs = {
   groupBy: "none",
   iconSize: 84,
   showHidden: false,
+  foldersOnTop: true,
   sidebarWidth: 232,
   singleClickOpen: true,
   autoMount: true,
@@ -174,6 +213,8 @@ interface FinderStore extends Prefs {
   sidebarCollapsed: boolean;
   tagFilter: string | null;
   settingsOpen: boolean;
+  /** The breadcrumbs are replaced by an editable path field (Ctrl+L). */
+  pathEditing: boolean;
 
   init: () => Promise<void>;
   navigate: (path: string, opts?: { push?: boolean; columnReset?: boolean }) => Promise<void>;
@@ -185,6 +226,8 @@ interface FinderStore extends Prefs {
   forward: () => void;
   up: () => void;
   refresh: () => Promise<void>;
+  /** Reload silently when something else changed the folder on disk. */
+  refreshIfChanged: () => Promise<void>;
   setSelection: (paths: string[], anchor?: string | null) => void;
   toggleSelection: (path: string, additive: boolean, range?: boolean) => void;
   selectAll: () => void;
@@ -193,6 +236,7 @@ interface FinderStore extends Prefs {
   setGroup: (groupBy: GroupBy) => void;
   setIconSize: (size: number) => void;
   setShowHidden: (show: boolean) => void;
+  setFoldersOnTop: (v: boolean) => void;
   setSingleClickOpen: (v: boolean) => void;
   setAutoMount: (v: boolean) => void;
   refreshVolumes: () => Promise<void>;
@@ -214,6 +258,7 @@ interface FinderStore extends Prefs {
   setSidebarCollapsed: (v: boolean) => void;
   setTagFilter: (tag: string | null) => void;
   setSettingsOpen: (open: boolean) => void;
+  setPathEditing: (v: boolean) => void;
   resetSettings: () => void;
   copySelection: (cut: boolean) => void;
   paste: (dest?: string) => Promise<void>;
@@ -231,7 +276,9 @@ interface FinderStore extends Prefs {
   jobs: JobStatus[];
   pendingTransfer: { kind: "copy" | "move"; paths: string[]; dest: string } | null;
   undoLabel: string | null;
+  redoLabel: string | null;
   undo: () => Promise<void>;
+  redo: () => Promise<void>;
   refreshUndo: () => Promise<void>;
   openBatchRename: (paths: string[]) => void;
   applyBatchRename: (paths: string[], rule: RenameRule) => Promise<void>;
@@ -243,6 +290,12 @@ interface FinderStore extends Prefs {
   deletePaths: (paths: string[]) => Promise<void>;
   duplicatePaths: (paths: string[]) => Promise<void>;
   moveTo: (paths: string[], dest: string) => Promise<void>;
+  /** Copy the selected paths as text, ready to paste elsewhere. */
+  copyPath: (paths: string[]) => Promise<void>;
+  /** Create a folder and move the selection into it. */
+  newFolderWithSelection: (paths: string[]) => Promise<void>;
+  openWithSheet: (path: string) => void;
+  openInTerminal: (path: string) => Promise<void>;
   toggleTag: (path: string, tag: string) => Promise<void>;
   addFavorite: (path: string) => void;
   removeFavorite: (path: string) => void;
@@ -269,6 +322,7 @@ export const useStore = create<FinderStore>((set, get) => {
       groupBy: s.groupBy,
       iconSize: s.iconSize,
       showHidden: s.showHidden,
+      foldersOnTop: s.foldersOnTop,
       sidebarWidth: s.sidebarWidth,
       singleClickOpen: s.singleClickOpen,
       autoMount: s.autoMount,
@@ -287,6 +341,7 @@ export const useStore = create<FinderStore>((set, get) => {
         s.searchResults.filter((e) => (s.showHidden || !e.hidden) && tagOk(e)),
         s.sortKey,
         s.sortDir,
+        s.foldersOnTop,
       );
     }
     const list = s.listing?.entries ?? [];
@@ -294,10 +349,22 @@ export const useStore = create<FinderStore>((set, get) => {
       list.filter((e) => (s.showHidden || !e.hidden) && tagOk(e)),
       s.sortKey,
       s.sortDir,
+      s.foldersOnTop,
     );
   };
 
   const applyListing = () => set({ entries: computeEntries() });
+
+  /** Remember the open tabs, so a relaunch lands where you left off. */
+  const persistSession = () => {
+    const st = get();
+    const tabs = st.tabs
+      .map((t) => (t.id === st.activeTabId ? st.cwd : t.cwd))
+      .filter((p) => !!p);
+    if (!tabs.length) return;
+    const active = Math.max(0, st.tabs.findIndex((t) => t.id === st.activeTabId));
+    writeSession(tabs, active);
+  };
 
   /** Copy live view state into the active tab record. */
   const patchActiveTab = (patch: Partial<TabState> = {}) => {
@@ -319,6 +386,7 @@ export const useStore = create<FinderStore>((set, get) => {
           : t,
       ),
     });
+    persistSession();
   };
 
   return {
@@ -352,23 +420,38 @@ export const useStore = create<FinderStore>((set, get) => {
     sidebarCollapsed: false,
     tagFilter: null,
     settingsOpen: false,
+    pathEditing: false,
     jobs: [],
     pendingTransfer: null,
     undoLabel: null,
+    redoLabel: null,
 
     init: async () => {
       try {
         const boot = await api.bootstrap();
-        const first = blankTab(boot.home);
+        // `cwd` honours a folder passed on the command line — the desktop entry
+        // passes the one you double-clicked — and falls back to $HOME.
+        const start = boot.cwd || boot.home;
+
+        // Reopen last session's tabs, but only when the app was not handed a
+        // folder to open (a double-clicked folder always wins).
+        const explicit = !!boot.cwd && boot.cwd !== boot.home;
+        const restored = explicit ? null : readSession();
+        const wanted = restored
+          ? restored.tabs.filter((p) => p.trim().length > 0)
+          : [start];
+        const tabs = (wanted.length ? wanted : [start]).map((p) => blankTab(p));
+        const active = Math.min(Math.max(restored?.active ?? 0, 0), tabs.length - 1);
+        const first = tabs[active];
         set({
           boot,
           volumes: boot.volumes,
           tags: boot.tags,
           recent: boot.recent,
-          tabs: [first],
+          tabs,
           activeTabId: first.id,
         });
-        await get().navigate(boot.home, { push: true, columnReset: true });
+        await get().navigate(first.cwd, { push: true, columnReset: true });
         void get().refreshUndo();
         // Keep the Locations list live: native events in Tauri, polling in a tab.
         if (runtime === "tauri") {
@@ -395,6 +478,14 @@ export const useStore = create<FinderStore>((set, get) => {
         // Phones come from a cache that a worker thread fills within a few
         // hundred ms (GVfs is slow), so ask again shortly after start-up.
         window.setTimeout(() => void get().refreshVolumes(), 900);
+        // Live refresh: files copied in by another app (a download, a build,
+        // a phone drop) appear without pressing ⌘R.
+        window.setInterval(() => {
+          const st = get();
+          if (document.hidden || st.loading || st.dialog || st.renaming || st.searching) return;
+          if (!st.cwd || st.searchResults) return;
+          void st.refreshIfChanged();
+        }, 2500);
       } catch (e) {
         set({ error: (e as Error).message });
       }
@@ -533,6 +624,25 @@ export const useStore = create<FinderStore>((set, get) => {
       await get().activateTab(st.tabs[next].id);
     },
 
+    refreshIfChanged: async () => {
+      const s = get();
+      if (!s.cwd || s.searchResults) return;
+      let listing: DirListing;
+      try {
+        listing = await api.list(s.cwd);
+      } catch {
+        return;
+      }
+      // Cheap signature: another app's writes change mtime or the entry set.
+      const signature = (list: Entry[]) =>
+        list.map((e) => `${e.name}|${e.modified}|${e.size}`).join("\n");
+      if (signature(listing.entries) === signature(s.listing?.entries ?? [])) return;
+      set({ listing });
+      applyListing();
+      const alive = new Set(get().entries.map((e) => e.path));
+      set({ selection: get().selection.filter((p) => alive.has(p)) });
+    },
+
     refresh: async () => {
       const s = get();
       if (!s.cwd) return;
@@ -607,6 +717,12 @@ export const useStore = create<FinderStore>((set, get) => {
 
     setShowHidden: (showHidden) => {
       set({ showHidden });
+      savePrefs();
+      applyListing();
+    },
+
+    setFoldersOnTop: (foldersOnTop) => {
+      set({ foldersOnTop });
       savePrefs();
       applyListing();
     },
@@ -736,6 +852,8 @@ export const useStore = create<FinderStore>((set, get) => {
 
     setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
 
+    setPathEditing: (pathEditing) => set({ pathEditing }),
+
     resetSettings: () => {
       // Wipe the persisted block and fall back to the shipped defaults.
       localStorage.removeItem(PREFS_KEY);
@@ -754,9 +872,20 @@ export const useStore = create<FinderStore>((set, get) => {
       const clip: Clipboard = { paths: selection, cut };
       writeClipboard(clip);
       set({ clipboard: clip });
-      get().toast(
-        `${cut ? "Cut" : "Copied"} ${selection.length} item${selection.length > 1 ? "s" : ""}`,
-      );
+      const label = `${cut ? "Cut" : "Copied"} ${selection.length} item${
+        selection.length > 1 ? "s" : ""
+      }`;
+      // Also publish the paths on the desktop clipboard, the way Nautilus does,
+      // so ⌘C followed by a paste in a terminal gives the path itself.
+      api
+        .copyPaths(selection)
+        .then(() => get().toast(label))
+        .catch(() =>
+          get().toast(
+            `${label} inside Finder — install wl-clipboard or xclip to copy outside it`,
+            "info",
+          ),
+        );
     },
 
     paste: async (dest) => {
@@ -857,10 +986,10 @@ export const useStore = create<FinderStore>((set, get) => {
 
     refreshUndo: async () => {
       try {
-        const peek = await api.undoPeek();
-        set({ undoLabel: peek?.label ?? null });
+        const [undo, redo] = await Promise.all([api.undoPeek(), api.redoPeek()]);
+        set({ undoLabel: undo?.label ?? null, redoLabel: redo?.label ?? null });
       } catch {
-        set({ undoLabel: null });
+        set({ undoLabel: null, redoLabel: null });
       }
     },
 
@@ -868,6 +997,19 @@ export const useStore = create<FinderStore>((set, get) => {
       try {
         const label = await api.undo();
         get().toast(`Undid: ${label}`, "success");
+        set({ selection: [] });
+        await get().refresh();
+        await get().refreshUndo();
+      } catch (e) {
+        get().toast(errorText(e), "error");
+        await get().refreshUndo();
+      }
+    },
+
+    redo: async () => {
+      try {
+        const label = await api.redo();
+        get().toast(`Redid: ${label}`, "success");
         set({ selection: [] });
         await get().refresh();
         await get().refreshUndo();
@@ -928,6 +1070,7 @@ export const useStore = create<FinderStore>((set, get) => {
       try {
         const made = await api.createFolder(s.cwd, name);
         await get().refresh();
+        await get().refreshUndo();
         set({ selection: [made], anchor: made, renaming: made });
       } catch (e) {
         get().toast((e as Error).message, "error");
@@ -939,6 +1082,7 @@ export const useStore = create<FinderStore>((set, get) => {
         const made = await api.rename(path, name);
         set({ renaming: null });
         await get().refresh();
+        await get().refreshUndo();
         set({ selection: [made], anchor: made });
       } catch (e) {
         get().toast((e as Error).message, "error");
@@ -951,6 +1095,7 @@ export const useStore = create<FinderStore>((set, get) => {
         await api.trash(paths);
         set({ selection: [] });
         await get().refresh();
+        await get().refreshUndo();
         get().toast(`Moved ${paths.length} item${paths.length > 1 ? "s" : ""} to the Trash`, "success");
       } catch (e) {
         get().toast((e as Error).message, "error");
@@ -963,6 +1108,7 @@ export const useStore = create<FinderStore>((set, get) => {
         await api.remove(paths);
         set({ selection: [] });
         await get().refresh();
+        await get().refreshUndo();
         get().toast(`Deleted ${paths.length} item${paths.length > 1 ? "s" : ""}`, "success");
       } catch (e) {
         get().toast((e as Error).message, "error");
@@ -974,9 +1120,48 @@ export const useStore = create<FinderStore>((set, get) => {
         let last = "";
         for (const p of paths) last = await api.duplicate(p);
         await get().refresh();
+        await get().refreshUndo();
         if (last) set({ selection: [last], anchor: last });
       } catch (e) {
         get().toast((e as Error).message, "error");
+      }
+    },
+
+    copyPath: async (paths) => {
+      if (!paths.length) return;
+      try {
+        await api.copyPaths(paths);
+        get().toast(
+          paths.length === 1 ? `Copied the path of “${basename(paths[0])}”` : `Copied ${paths.length} paths`,
+          "success",
+        );
+      } catch (e) {
+        get().toast(errorText(e), "error");
+      }
+    },
+
+    newFolderWithSelection: async (paths) => {
+      if (!paths.length) return;
+      const s = get();
+      try {
+        const folder = await api.createFolder(s.cwd, "New Folder");
+        await api.move(paths, folder);
+        await get().refresh();
+        set({ selection: [folder], anchor: folder, renaming: folder });
+        await get().refreshUndo();
+        get().toast(`Created “${basename(folder)}” with ${paths.length} item${paths.length === 1 ? "" : "s"}`, "success");
+      } catch (e) {
+        get().toast(errorText(e), "error");
+      }
+    },
+
+    openWithSheet: (path) => set({ dialog: { kind: "openWith", path } }),
+
+    openInTerminal: async (path) => {
+      try {
+        await api.openTerminal(path);
+      } catch (e) {
+        get().toast(errorText(e), "error");
       }
     },
 
@@ -1068,8 +1253,8 @@ function trackJob(id: string) {
       const where = dest.split("/").pop() || "/";
       const skipped = status.skipped ? `, ${status.skipped} skipped` : "";
       state.toast(
-        `${status.kind === "move" ? "Moved" : "Copied"} ${status.done} item${
-          status.done === 1 ? "" : "s"
+        `${status.kind === "move" ? "Moved" : "Copied"} ${status.copied} item${
+          status.copied === 1 ? "" : "s"
         } to “${where}”${skipped}`,
         "success",
       );

@@ -49,6 +49,8 @@ export interface InfoReport {
   target: string | null;
   size: number;
   items: number | null;
+  /** Folder walk hit its budget: size/items are a lower bound. */
+  partial: boolean;
   created: number;
   modified: number;
   accessed: number;
@@ -58,6 +60,15 @@ export interface InfoReport {
   writable: boolean;
   executable: boolean;
   tags: string[];
+}
+
+/** One application offered by "Open With…". */
+export interface AppEntry {
+  id: string;
+  name: string;
+  file: string;
+  /** Advertises this file's mime type. */
+  exact: boolean;
 }
 
 export interface RecentFile {
@@ -71,6 +82,8 @@ export interface RecentFile {
 
 export interface Bootstrap {
   home: string;
+  /** Folder the first tab opens at: a command-line argument, else $HOME. */
+  cwd: string;
   dirs: Record<string, string>;
   hostname: string;
   user: string;
@@ -92,7 +105,7 @@ export interface PreviewPayload {
 }
 
 export type ViewMode = "icon" | "list" | "column" | "gallery";
-export type SortKey = "name" | "modified" | "size" | "kind";
+export type SortKey = "name" | "modified" | "created" | "size" | "kind";
 export type GroupBy = "none" | "kind" | "modified" | "size";
 
 export const TAG_COLORS = [

@@ -58,6 +58,8 @@ const GLYPHS: Record<string, string> = {
   // Compress / extract / undo
   archive: "M3.5 6.5 h17 v4 h-17 z M5 10.5 v8.5 a1 1 0 0 0 1 1 h12 a1 1 0 0 0 1 -1 v-8.5 M10.5 14 h3",
   undo: "M9 6.5 L4.5 11 L9 15.5 M4.5 11 h9.5 a5 5 0 0 1 5 5 v1.5",
+  terminal:
+    "M3.5 5.5 h17 a1.5 1.5 0 0 1 1.5 1.5 v10 a1.5 1.5 0 0 1 -1.5 1.5 h-17 a1.5 1.5 0 0 1 -1.5 -1.5 v-10 a1.5 1.5 0 0 1 1.5 -1.5 Z M7 10 l3 2.5 -3 2.5 M12.5 15 h5",
 };
 
 export type GlyphName = keyof typeof GLYPHS;
@@ -68,17 +70,20 @@ export function Icon({
   className = "",
   strokeWidth = 1.6,
   filled = false,
+  style,
 }: {
   name: string;
   size?: number;
   className?: string;
   strokeWidth?: number;
   filled?: boolean;
+  style?: React.CSSProperties;
 }) {
   const d = GLYPHS[name] ?? GLYPHS.document;
   return (
     <svg
       className={`glyph ${className}`}
+      style={style}
       width={size}
       height={size}
       viewBox="0 0 24 24"

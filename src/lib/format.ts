@@ -69,12 +69,22 @@ export function naturalCompare(a: string, b: string): number {
   return collator.compare(a, b);
 }
 
-export function compareEntries(a: Entry, b: Entry, key: string, dir: 1 | -1): number {
-  if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
+export function compareEntries(
+  a: Entry,
+  b: Entry,
+  key: string,
+  dir: 1 | -1,
+  foldersOnTop = true,
+): number {
+  // Finder's "Keep folders on top" is a preference, not a rule.
+  if (foldersOnTop && a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
   let delta = 0;
   switch (key) {
     case "modified":
       delta = a.modified - b.modified;
+      break;
+    case "created":
+      delta = a.created - b.created;
       break;
     case "size":
       delta = a.size - b.size;
@@ -89,8 +99,13 @@ export function compareEntries(a: Entry, b: Entry, key: string, dir: 1 | -1): nu
   return delta * dir;
 }
 
-export function sortEntries(entries: Entry[], key: string, dir: 1 | -1): Entry[] {
-  return [...entries].sort((a, b) => compareEntries(a, b, key, dir));
+export function sortEntries(
+  entries: Entry[],
+  key: string,
+  dir: 1 | -1,
+  foldersOnTop = true,
+): Entry[] {
+  return [...entries].sort((a, b) => compareEntries(a, b, key, dir, foldersOnTop));
 }
 
 /** Stable grouping buckets, in the order macOS shows them. */

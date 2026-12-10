@@ -17,7 +17,19 @@ export function FileBrowser() {
       const target = e.target as HTMLElement;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable))
         return;
-      if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+      if (
+        ![
+          "ArrowDown",
+          "ArrowUp",
+          "ArrowLeft",
+          "ArrowRight",
+          "Home",
+          "End",
+          "PageDown",
+          "PageUp",
+        ].includes(e.key)
+      )
+        return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (s.viewMode === "column") return;
       const entries = s.entries;
@@ -55,10 +67,18 @@ export function FileBrowser() {
         case "End":
           next = entries.length - 1;
           break;
+        case "PageDown":
+          next = currentIndex < 0 ? 0 : currentIndex + step * 5;
+          break;
+        case "PageUp":
+          next = currentIndex < 0 ? 0 : currentIndex - step * 5;
+          break;
       }
       next = Math.max(0, Math.min(entries.length - 1, next));
       const target_entry = entries[next];
-      s.setSelection([target_entry.path], target_entry.path);
+      // Shift extends from the anchor, the way every list on the desktop does.
+      if (e.shiftKey && s.anchor) s.toggleSelection(target_entry.path, true, true);
+      else s.setSelection([target_entry.path], target_entry.path);
       const el = ref.current?.querySelector(`[data-path="${CSS.escape(target_entry.path)}"]`);
       el?.scrollIntoView({ block: "nearest", inline: "nearest" });
     };
@@ -72,6 +92,14 @@ export function FileBrowser() {
     <main
       className="browser"
       ref={ref}
+      onClick={(e) => {
+        // A click on an item or on a control keeps the selection; a click on
+        // any bare surface (the padding under the last row, the gallery stage,
+        // the space around the icons) clears it.
+        const el = e.target as HTMLElement;
+        if (el.closest("[data-path], button, input, a, textarea, select")) return;
+        if (s.selection.length) s.setSelection([]);
+      }}
       onContextMenu={(e) => {
         if (e.target === e.currentTarget) {
           e.preventDefault();

@@ -1,4 +1,5 @@
 import type {
+  AppEntry,
   Bootstrap,
   ConflictMode,
   DirListing,
@@ -173,6 +174,12 @@ export const api = {
   undo: (): Promise<string> =>
     isTauri ? invoke<string>("undo_last_cmd") : http<string>("/api/undo", {}),
 
+  redoPeek: (): Promise<UndoPeek | null> =>
+    isTauri ? invoke<UndoPeek | null>("redo_peek") : http<UndoPeek | null>("/api/redo"),
+
+  redo: (): Promise<string> =>
+    isTauri ? invoke<string>("redo_last_cmd") : http<string>("/api/redo", {}),
+
   renamePreview: (paths: string[], rule: RenameRule): Promise<RenamePreview[]> =>
     isTauri
       ? invoke<RenamePreview[]>("rename_preview", { paths, rule })
@@ -237,6 +244,29 @@ export const api = {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     await getCurrentWindow().close();
   },
+
+  /** Applications that can open this item. */
+  appsFor: (path: string): Promise<AppEntry[]> =>
+    isTauri
+      ? invoke<AppEntry[]>("apps_for_cmd", { path })
+      : http<AppEntry[]>(q("/api/apps", { path })),
+
+  /** Launch a specific application (its .desktop path) on an item. */
+  openWith: (path: string, app: string): Promise<void> =>
+    isTauri
+      ? invoke<void>("open_with_cmd", { path, app })
+      : http<boolean>("/api/open-with", { path, app }).then(() => undefined),
+
+  /** Put the paths on the desktop clipboard so a paste elsewhere yields them. */
+  copyPaths: (paths: string[]): Promise<void> =>
+    isTauri
+      ? invoke<void>("copy_paths_cmd", { paths })
+      : http<boolean>("/api/clipboard", { paths }).then(() => undefined),
+
+  openTerminal: (path: string): Promise<void> =>
+    isTauri
+      ? invoke<void>("open_terminal_cmd", { path })
+      : http<boolean>("/api/terminal", { path }).then(() => undefined),
 
   open: (path: string): Promise<void> =>
     isTauri ? invoke<void>("open_entry", { path }) : http<boolean>("/api/opened", { path }).then(() => undefined),

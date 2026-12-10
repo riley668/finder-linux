@@ -121,6 +121,22 @@ export function ContextMenu() {
           if (targetPath) void api.open(targetPath);
         })}
       />
+      <MenuItem
+        label="Open With…"
+        icon="share"
+        disabled={!targetPath}
+        onClick={run(() => {
+          if (targetPath) store.openWithSheet(targetPath);
+        })}
+      />
+      <MenuItem
+        label="Open in Terminal"
+        icon="terminal"
+        disabled={!targetPath}
+        onClick={run(() => {
+          if (targetPath) void store.openInTerminal(targetPath);
+        })}
+      />
       <MenuSeparator />
       <MenuItem
         label="Get Info"
@@ -252,6 +268,24 @@ export function ContextMenu() {
       <MenuItem label="Reload" icon="refresh" shortcut="⌘R" onClick={run(() => store.refresh())} />
       <MenuSeparator />
       <MenuItem
+        label="New Folder with Selection"
+        icon="folderPlus"
+        disabled={!store.selection.length}
+        onClick={run(() => store.newFolderWithSelection(store.selection))}
+      />
+      <MenuItem
+        label="Copy Path"
+        icon="copy"
+        disabled={!store.selection.length}
+        onClick={run(() => store.copyPath(store.selection))}
+      />
+      <MenuItem
+        label="Open in Terminal"
+        icon="terminal"
+        onClick={run(() => void store.openInTerminal(store.cwd))}
+      />
+      <MenuSeparator />
+      <MenuItem
         label={store.showHidden ? "Hide Hidden Files" : "Show Hidden Files"}
         icon="eye"
         shortcut="⇧⌘."
@@ -259,10 +293,18 @@ export function ContextMenu() {
       />
       <MenuSeparator />
       <div className="menu-label">Sort By</div>
-      {(["name", "kind", "modified", "size"] as const).map((k) => (
+      {(["name", "kind", "modified", "created", "size"] as const).map((k) => (
         <MenuItem
           key={k}
-          label={{ name: "Name", kind: "Kind", modified: "Date Modified", size: "Size" }[k]}
+          label={
+            {
+              name: "Name",
+              kind: "Kind",
+              modified: "Date Modified",
+              created: "Date Created",
+              size: "Size",
+            }[k]
+          }
           onClick={run(() => store.setSort(k))}
           icon={store.sortKey === k ? "check" : undefined}
         />

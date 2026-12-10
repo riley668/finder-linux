@@ -88,7 +88,11 @@ export function Settings() {
   const s = useStore();
   const [tab, setTab] = useState<Tab>("general");
 
+  // Only listen while the window is open. A capture-phase listener that
+  // swallows Escape permanently would stop every other Escape in the app
+  // (closing sheets, Quick Look, the path field, clearing the selection).
   useEffect(() => {
+    if (!s.settingsOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
@@ -97,8 +101,7 @@ export function Settings() {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [s.settingsOpen]);
 
   if (!s.settingsOpen) return null;
   const close = () => s.setSettingsOpen(false);
@@ -194,6 +197,12 @@ export function Settings() {
                   hint="Files starting with a dot"
                   checked={s.showHidden}
                   onChange={s.setShowHidden}
+                />
+                <Switch
+                  label="Keep folders on top"
+                  hint="Off: folders sort together with files"
+                  checked={s.foldersOnTop}
+                  onChange={s.setFoldersOnTop}
                 />
               </section>
             </>

@@ -13,6 +13,7 @@ import type { Entry, SortKey } from "../lib/types";
 const COLUMNS: { key: SortKey | null; label: string; numeric?: boolean }[] = [
   { key: "name", label: "Name" },
   { key: "modified", label: "Date Modified" },
+  { key: "created", label: "Date Created" },
   { key: "size", label: "Size", numeric: true },
   { key: "kind", label: "Kind" },
 ];
@@ -127,6 +128,7 @@ const ListRow = memo(function ListRow({
           ) : null}
         </div>
         <div className="cell">{formatDate(entry.modified)}</div>
+        <div className="cell">{formatDate(entry.created)}</div>
         <div className="cell numeric">{entry.is_dir ? "—" : formatSizeOrZero(entry.size)}</div>
         <div className="cell kind">{entry.kind}</div>
       </div>

@@ -124,7 +124,7 @@
 /* ---------------------------------------------------------------- list view */
 
 .list-view {
-  --list-cols: minmax(210px, 1fr) 168px 94px 168px;
+  --list-cols: minmax(210px, 1fr) 168px 168px 94px 168px;
   min-width: 100%;
   display: flex;
   flex-direction: column;

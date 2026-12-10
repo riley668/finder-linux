@@ -17,7 +17,7 @@ function JobCard({ job }: { job: JobStatus }) {
   const title = running
     ? `${verb} ${job.total} item${job.total === 1 ? "" : "s"}`
     : job.phase === "done"
-      ? `${job.kind === "move" ? "Moved" : "Copied"} ${job.done} item${job.done === 1 ? "" : "s"}`
+      ? `${job.kind === "move" ? "Moved" : "Copied"} ${job.copied} item${job.copied === 1 ? "" : "s"}`
       : job.phase === "cancelled"
         ? "Stopped"
         : "Couldn’t finish";

@@ -135,11 +135,18 @@ export default function App() {
 
       const selected = s.selection;
 
-      // Undo. Shift+Ctrl+Z is redo in Finder, but this app has no redo yet, so
-      // both map to undo rather than doing nothing.
+      // Quick Look has its own keys while it is open.
+      if (s.quickLook !== null && (key === "ArrowLeft" || key === "ArrowRight")) {
+        e.preventDefault();
+        s.stepQuickLook(key === "ArrowRight" ? 1 : -1);
+        return;
+      }
+
+      // Undo and redo, the way Finder and every text editor split them.
       if (mod && letter === "z") {
         e.preventDefault();
-        void s.undo();
+        if (e.shiftKey) void s.redo();
+        else void s.undo();
         return;
       }
 
@@ -149,6 +156,12 @@ export default function App() {
         return;
       }
 
+      // ⇧⌘C copies the path as text, the way a terminal user expects.
+      if (mod && e.shiftKey && key.toLowerCase() === "c") {
+        e.preventDefault();
+        void s.copyPath(selected.length ? selected : [s.cwd]);
+        return;
+      }
       if (mod && key.toLowerCase() === "c") {
         e.preventDefault();
         s.copySelection(false);
@@ -280,9 +293,11 @@ export default function App() {
         s.setSettingsOpen(true);
         return;
       }
+      // Ctrl+L shows the full path in place, selected: read it, copy it, or
+      // type a new one and press Return.
       if (mod && key.toLowerCase() === "l") {
         e.preventDefault();
-        s.setDialog({ kind: "goto", value: s.cwd });
+        s.setPathEditing(true);
         return;
       }
       if (mod && e.shiftKey && (key === "." || key === ">" || e.code === "Period")) {

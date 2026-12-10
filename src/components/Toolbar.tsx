@@ -11,7 +11,62 @@ function Crumbs() {
   const cwd = useStore((s) => s.cwd);
   const navigate = useStore((s) => s.navigate);
   const setDialog = useStore((s) => s.setDialog);
+  const editing = useStore((s) => s.pathEditing);
+  const setPathEditing = useStore((s) => s.setPathEditing);
   const [overflowOpen, setOverflowOpen] = useState<DOMRect | null>(null);
+  const [draft, setDraft] = useState(cwd);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // Entering path mode shows the whole path, already selected, so ⌘C copies it
+  // and typing replaces it.
+  useEffect(() => {
+    if (!editing) return;
+    setDraft(cwd);
+    // Highlight the whole path so ⌘C copies it straight away. The select runs
+    // on the next frame (the input is mounted by then) and again 60 ms later,
+    // because the keypress that opened the field is still in flight and Chrome
+    // collapses the selection as it lands.
+    const select = () => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      if (el.selectionStart === el.selectionEnd) el.select();
+    };
+    const frame = requestAnimationFrame(select);
+    const timer = window.setTimeout(select, 60);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [editing, cwd]);
+
+  if (editing) {
+    return (
+      <div className="crumbs editing">
+        <input
+          ref={inputRef}
+          className="crumb-input"
+          value={draft}
+          spellCheck={false}
+          aria-label="Current folder path"
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => setPathEditing(false)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              setPathEditing(false);
+              void navigate(draft.trim() || cwd, { columnReset: true });
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              setPathEditing(false);
+            }
+          }}
+        />
+      </div>
+    );
+  }
 
   const parts = cwd === "/" ? [] : cwd.split("/").filter(Boolean);
   const nodes = [
@@ -178,6 +233,14 @@ export function Toolbar() {
         >
           <Icon name="undo" size={15} strokeWidth={1.9} />
         </button>
+        <button
+          className="nav-btn redo-btn"
+          onClick={() => void s.redo()}
+          disabled={!s.redoLabel}
+          title={s.redoLabel ? `Redo ${s.redoLabel} (⇧⌘Z)` : "Nothing to redo"}
+        >
+          <Icon name="undo" size={15} strokeWidth={1.9} style={{ transform: "scaleX(-1)" }} />
+        </button>
       </div>
 
       <div className="title-area" data-tauri-drag-region>
@@ -284,6 +347,7 @@ export function Toolbar() {
               ["name", "Name"],
               ["kind", "Kind"],
               ["modified", "Date Modified"],
+              ["created", "Date Created"],
               ["size", "Size"],
             ] as const
           ).map(([key, label]) => (
@@ -296,6 +360,14 @@ export function Toolbar() {
               {label}
             </PopoverRow>
           ))}
+          <div className="popover-divider" />
+          <PopoverRow
+            active={s.foldersOnTop}
+            hint={s.foldersOnTop ? "✓" : undefined}
+            onClick={() => s.setFoldersOnTop(!s.foldersOnTop)}
+          >
+            Keep Folders on Top
+          </PopoverRow>
           <div className="popover-divider" />
           <div className="popover-title">Group By</div>
           {(
