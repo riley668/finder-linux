@@ -1,0 +1,897 @@
+/* ---------------------------------------------------------------------------
+   Window chrome, toolbar and the right-hand sidebar.
+   --------------------------------------------------------------------------- */
+
+.app-shell {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.window {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100%;
+  background: var(--bg-window);
+  border-radius: var(--radius-window);
+  overflow: hidden;
+  box-shadow: var(--shadow-window);
+  position: relative;
+}
+
+/* A hairline inner highlight, like a real macOS window edge. */
+.window::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.28),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+  pointer-events: none;
+  z-index: 40;
+}
+
+/* ------------------------------------------------------------------ toolbar */
+
+.toolbar {
+  height: var(--toolbar-h);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 0 14px;
+  background: var(--bg-toolbar);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border-bottom: 1px solid var(--sep);
+  position: relative;
+  z-index: 20;
+  -webkit-app-region: drag;
+}
+
+.toolbar button,
+.toolbar input,
+.toolbar .no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.traffic-lights {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-right: 6px;
+  flex: none;
+}
+
+.traffic-lights i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  display: block;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.16);
+  position: relative;
+}
+
+.traffic-lights i:nth-child(1) {
+  background: #ff5f57;
+}
+.traffic-lights i:nth-child(2) {
+  background: #febc2e;
+}
+.traffic-lights i:nth-child(3) {
+  background: #28c840;
+}
+
+.traffic-lights:hover i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.18);
+  mask: radial-gradient(circle at center, #000 1px, transparent 1.5px);
+  -webkit-mask: radial-gradient(circle at center, #000 1px, transparent 1.5px);
+}
+
+.nav-group {
+  display: flex;
+  align-items: center;
+  background: var(--bg-input);
+  border-radius: 7px;
+  padding: 1px;
+  flex: none;
+}
+
+.nav-btn {
+  width: 28px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--text-2);
+  transition: background-color 120ms var(--ease-soft), color 120ms var(--ease-soft);
+}
+
+.nav-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.nav-btn:active:not(:disabled) {
+  background: var(--bg-active);
+}
+
+.nav-btn:disabled {
+  opacity: 0.32;
+}
+
+.nav-btn + .nav-btn {
+  border-left: 1px solid var(--sep);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+/* Breadcrumbs -------------------------------------------------------------- */
+
+.title-area {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding-left: 4px;
+}
+
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 2px;
+  border-radius: 6px;
+  transition: background-color 120ms;
+}
+
+.crumbs:hover {
+  background: var(--bg-input);
+}
+
+.crumb {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 110ms, color 110ms;
+}
+
+.crumb:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.crumb.current {
+  color: var(--text);
+  font-weight: 590;
+}
+
+.crumb-sep {
+  color: var(--text-3);
+  margin: 0 -1px;
+  display: grid;
+  place-items: center;
+}
+
+.crumb-menu {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  color: var(--text-2);
+}
+
+.crumb-menu:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+/* Search field ------------------------------------------------------------- */
+
+.search-wrap {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  transition: width 200ms var(--ease-out);
+  width: 158px;
+}
+
+.search-wrap.open {
+  width: 240px;
+}
+
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--bg-input);
+  color: var(--text-3);
+  box-shadow: inset 0 0 0 0.5px var(--sep);
+  transition: box-shadow 140ms, background-color 140ms;
+}
+
+.search-field:focus-within {
+  background: var(--bg-elevated);
+  box-shadow: 0 0 0 3px var(--accent-soft), inset 0 0 0 1px var(--accent);
+}
+
+.search-field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.search-field input::placeholder {
+  color: var(--text-3);
+}
+
+.search-clear {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--bg-active);
+  color: var(--text-2);
+}
+
+.search-scope {
+  font-size: 10px;
+  color: var(--text-3);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-hover);
+  white-space: nowrap;
+}
+
+/* Segmented view switcher -------------------------------------------------- */
+
+.segmented {
+  display: flex;
+  align-items: center;
+  background: var(--bg-input);
+  border-radius: 7px;
+  padding: 1px;
+  gap: 1px;
+  flex: none;
+}
+
+.segmented button {
+  width: 27px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--text-2);
+  transition: background-color 120ms var(--ease-soft), color 120ms, box-shadow 120ms;
+}
+
+.segmented button:hover {
+  color: var(--text);
+}
+
+.segmented button.active {
+  background: var(--bg-elevated);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+}
+
+html[data-theme="dark"] .segmented button.active {
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.icon-btn {
+  width: 30px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--text-2);
+  transition: background-color 120ms, color 120ms;
+  flex: none;
+}
+
+.icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.icon-btn:active {
+  background: var(--bg-active);
+}
+
+.icon-btn.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.toolbar-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--sep);
+  flex: none;
+  margin: 0 2px;
+}
+
+/* ------------------------------------------------------------------- body */
+
+.workarea {
+  flex: 1 1 auto;
+  display: flex;
+  min-height: 0;
+  flex-direction: row;
+}
+
+.browser {
+  order: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-content);
+  position: relative;
+  overflow: hidden;
+}
+
+.browser-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+}
+
+.browser-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  color: var(--text-3);
+  font-size: 13px;
+  padding: 40px;
+  text-align: center;
+}
+
+.empty-state strong {
+  color: var(--text-2);
+  font-weight: 590;
+  font-size: 14px;
+}
+
+.empty-state .hint {
+  font-size: 12px;
+  color: var(--text-3);
+  max-width: 340px;
+  line-height: 1.5;
+}
+
+/* Resize handle between browser and sidebar -------------------------------- */
+
+.resize-handle {
+  order: 2;
+  flex: none;
+  width: 6px;
+  margin-left: -3px;
+  margin-right: -3px;
+  cursor: col-resize;
+  position: relative;
+  z-index: 12;
+  background: transparent;
+}
+
+.resize-handle::after {
+  content: "";
+  position: absolute;
+  inset: 0 2px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background-color 140ms;
+}
+
+.resize-handle:hover::after,
+.resize-handle.dragging::after {
+  background: var(--accent-soft);
+}
+
+/* ----------------------------------------------------------------- sidebar */
+
+.sidebar {
+  order: 3;
+  flex: none;
+  width: var(--sidebar-w);
+  min-width: 0;
+  /* Never eat more than half of a narrow window. */
+  max-width: 46vw;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-sidebar);
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  border-left: 1px solid var(--sep);
+  overflow: hidden;
+  transition: width 220ms var(--ease-out), opacity 160ms;
+}
+
+.sidebar.collapsed {
+  width: 0 !important;
+  opacity: 0;
+  border-left-color: transparent;
+}
+
+.sidebar-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px 8px 14px;
+}
+
+.side-group + .side-group {
+  margin-top: 12px;
+}
+
+.side-group-head {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  width: 100%;
+  padding: 3px 6px 4px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  border-radius: 5px;
+}
+
+.side-group-head .glyph {
+  opacity: 0;
+  transition: opacity 120ms, transform 160ms var(--ease-out);
+}
+
+.side-group:hover .side-group-head .glyph {
+  opacity: 1;
+}
+
+.side-group-head .glyph.closed {
+  transform: rotate(-90deg);
+}
+
+.side-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: var(--radius-row);
+  color: var(--text);
+  font-size: 12.5px;
+  position: relative;
+  transition: background-color 110ms var(--ease-soft), color 110ms;
+}
+
+.side-row + .side-row {
+  margin-top: 1px;
+}
+
+.side-row:hover {
+  background: var(--bg-hover);
+}
+
+.side-row.active {
+  background: var(--sel-sidebar);
+}
+
+.side-row.active .side-icon {
+  color: var(--text);
+}
+
+.side-row.drag-over {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.side-icon {
+  flex: none;
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  transition: color 120ms;
+}
+
+.side-icon.tinted-gray {
+  color: var(--text-2);
+}
+.side-icon.tinted-orange {
+  color: #ff9f0a;
+}
+.side-icon.tinted-green {
+  color: #28b551;
+}
+.side-icon.tinted-purple {
+  color: #a45bf0;
+}
+.side-icon.tinted-teal {
+  color: #0aa9a0;
+}
+
+.side-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-row .side-count {
+  font-size: 10.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.side-row .side-eject {
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  opacity: 0.45;
+}
+
+.side-row:hover .side-eject {
+  opacity: 1;
+}
+
+.side-row .side-eject:hover {
+  background: var(--bg-active);
+  color: var(--text);
+}
+
+.side-row.drop-target {
+  background: var(--accent-soft);
+}
+
+.sidebar-empty {
+  padding: 2px 8px 4px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.side-tag-row {
+  height: 25px;
+}
+
+/* Volume capacity bar */
+.side-capacity {
+  margin: 4px 8px 2px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--bg-active);
+  overflow: hidden;
+}
+
+.side-capacity i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 2px;
+  transition: width 300ms var(--ease-out);
+}
+
+/* Sidebar footer */
+.side-footer {
+  flex: none;
+  padding: 7px 10px;
+  border-top: 1px solid var(--sep);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+/* ------------------------------------------------------------------ status */
+
+.status-bar {
+  flex: none;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border-top: 1px solid var(--sep);
+  background: var(--bg-toolbar-solid);
+  color: var(--text-3);
+  font-size: 11px;
+  letter-spacing: 0.01em;
+}
+
+.status-bar .spacer {
+  flex: 1;
+}
+
+.status-bar .live {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* ------------------------------------------------- responsive toolbar
+   Finder sheds controls as the window narrows instead of clipping them.   */
+
+@media (max-width: 1020px) {
+  .toolbar-sep,
+  .icon-btn.new-folder {
+    display: none;
+  }
+
+  .search-wrap {
+    width: 124px;
+  }
+
+  .search-wrap.open {
+    width: 196px;
+  }
+}
+
+@media (max-width: 720px) {
+  .crumb:not(.current),
+  .crumb-sep {
+    display: none;
+  }
+
+  .search-wrap {
+    width: 34px;
+  }
+
+  .search-wrap .search-field input {
+    width: 0;
+    padding: 0;
+  }
+
+  .search-wrap.open {
+    width: 168px;
+  }
+
+  .search-wrap.open .search-field input {
+    width: auto;
+    padding: initial;
+  }
+
+  .segmented button {
+    width: 24px;
+    height: 22px;
+  }
+
+  .icon-btn {
+    width: 26px;
+    height: 24px;
+  }
+
+  .nav-btn {
+    width: 24px;
+    height: 22px;
+  }
+
+  .traffic-lights {
+    gap: 6px;
+    margin-right: 2px;
+  }
+
+  .toolbar {
+    gap: 7px;
+    padding: 0 10px 0 12px;
+  }
+}
+
+/* Devices in the Locations list ------------------------------------------- */
+
+.side-row.disconnected .side-label {
+  color: var(--text-2);
+}
+
+.side-row.disconnected .side-icon {
+  color: var(--text-3);
+}
+
+.side-connect {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--text-3);
+  opacity: 0.75;
+}
+
+.side-row:hover .side-connect {
+  color: var(--accent);
+  opacity: 1;
+}
+
+.side-busy {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+.side-busy i {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.6px solid var(--text-3);
+  border-top-color: var(--accent);
+  animation: side-spin 700ms linear infinite;
+}
+
+@keyframes side-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ------------------------------------------------------------------ tabs
+   Keep the strip hidden for a single tab so the window still reads as one
+   pane, and show it the moment a second tab exists.                       */
+
+.tabbar {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 4px 8px 0 8px;
+  background: var(--bg-toolbar-solid);
+  border-bottom: 1px solid var(--sep);
+  min-height: 0;
+}
+
+.tabbar.single {
+  display: none;
+}
+
+.tabstrip {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.tabstrip::-webkit-scrollbar {
+  height: 0;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 96px;
+  max-width: 190px;
+  height: 26px;
+  padding: 0 6px 0 8px;
+  border-radius: 7px 7px 0 0;
+  color: var(--text-2);
+  font-size: 11.5px;
+  position: relative;
+  flex: 0 0 auto;
+  transition: background-color 120ms var(--ease-soft), color 120ms;
+}
+
+.tab:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.tab.active {
+  background: var(--bg-content);
+  color: var(--text);
+}
+
+.tab.active::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 7px 7px 0 0;
+  box-shadow: inset 0 0.5px 0 var(--sep-strong), inset 0.5px 0 0 var(--sep), inset -0.5px 0 0 var(--sep);
+  pointer-events: none;
+}
+
+.tab-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  opacity: 0.9;
+}
+
+.tab-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-close {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  border-radius: 50%;
+  color: var(--text-3);
+  opacity: 0;
+  transition: opacity 110ms, background-color 110ms, color 110ms;
+}
+
+.tab:hover .tab-close,
+.tab.active .tab-close {
+  opacity: 1;
+}
+
+.tab-close:hover {
+  background: var(--bg-active);
+  color: var(--text);
+}
+
+.tab-new {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  align-self: center;
+  margin-bottom: 2px;
+  border-radius: 6px;
+  color: var(--text-2);
+  transition: background-color 110ms, color 110ms;
+}
+
+.tab-new:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}

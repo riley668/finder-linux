@@ -1,0 +1,208 @@
+/* ---------------------------------------------------------------------------
+   Design tokens: a macOS-inspired palette with a light and a dark set.
+   --------------------------------------------------------------------------- */
+
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter",
+    "Helvetica Neue", "Segoe UI", Ubuntu, Cantarell, "Noto Sans", sans-serif;
+  --font-mono: "SF Mono", ui-monospace, "JetBrains Mono", "Fira Code", Menlo,
+    Consolas, monospace;
+
+  --radius-window: 11px;
+  --radius-panel: 12px;
+  --radius-row: 6px;
+  --radius-chip: 7px;
+
+  --toolbar-h: 52px;
+  --sidebar-w: 232px;
+  --row-h: 25px;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-soft: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+html[data-theme="light"] {
+  --bg-window: #ececee;
+  --bg-content: #ffffff;
+  --bg-sidebar: rgba(233, 233, 236, 0.78);
+  --bg-toolbar: rgba(248, 248, 250, 0.8);
+  --bg-toolbar-solid: #f7f7f9;
+  --bg-panel: rgba(250, 250, 252, 0.92);
+  --bg-elevated: #ffffff;
+  --bg-input: rgba(0, 0, 0, 0.045);
+  --bg-hover: rgba(0, 0, 0, 0.05);
+  --bg-active: rgba(0, 0, 0, 0.09);
+
+  --sep: rgba(0, 0, 0, 0.09);
+  --sep-strong: rgba(0, 0, 0, 0.16);
+
+  --text: #1d1d1f;
+  --text-2: rgba(60, 60, 67, 0.62);
+  --text-3: rgba(60, 60, 67, 0.38);
+
+  --accent: #0a7cff;
+  --accent-strong: #0a6ee0;
+  --accent-soft: rgba(10, 124, 255, 0.12);
+  --accent-text: #ffffff;
+
+  --sel-sidebar: rgba(0, 0, 0, 0.085);
+  --sel-list: #0a7cff;
+
+  --header-bg: rgba(250, 250, 252, 0.96);
+  --header-text: rgba(60, 60, 67, 0.6);
+
+  --shadow-window: 0 26px 70px rgba(0, 0, 0, 0.3), 0 2px 8px rgba(0, 0, 0, 0.16);
+  --shadow-panel: 0 18px 50px rgba(0, 0, 0, 0.24), 0 2px 8px rgba(0, 0, 0, 0.12);
+  --shadow-menu: 0 10px 34px rgba(0, 0, 0, 0.22), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+  --shadow-icon: 0 1px 2px rgba(0, 0, 0, 0.06);
+
+  --gallery-bg: #1f1f21;
+  --gallery-strip: #2a2a2d;
+  --scroll-thumb: rgba(0, 0, 0, 0.22);
+}
+
+html[data-theme="dark"] {
+  /* Sampled from the reference screenshot: a green-tinted near-black with a
+     muted sky-blue accent. */
+  --bg-window: #171a1a;
+  --bg-content: #1a1e1e;
+  --bg-sidebar: rgba(31, 34, 34, 0.92);
+  --bg-toolbar: rgba(32, 34, 37, 0.9);
+  --bg-toolbar-solid: #222426;
+  --bg-panel: rgba(36, 40, 41, 0.96);
+  --bg-elevated: #272b2c;
+  --bg-input: rgba(255, 255, 255, 0.055);
+  --bg-hover: rgba(255, 255, 255, 0.05);
+  --bg-active: rgba(255, 255, 255, 0.1);
+
+  --sep: rgba(255, 255, 255, 0.075);
+  --sep-strong: rgba(255, 255, 255, 0.15);
+
+  --text: #e1dfdb;
+  --text-2: rgba(225, 223, 219, 0.7);
+  --text-3: rgba(225, 223, 219, 0.46);
+
+  --accent: #1f93f2;
+  --accent-strong: #46a8f8;
+  --accent-soft: rgba(31, 147, 242, 0.2);
+  --accent-text: #ffffff;
+
+  --sel-sidebar: #2d3134;
+  --sel-list: #1f93f2;
+
+  --header-bg: #1e2223;
+  --header-text: rgba(225, 223, 219, 0.55);
+
+  --shadow-window: 0 26px 70px rgba(0, 0, 0, 0.62), 0 2px 8px rgba(0, 0, 0, 0.42);
+  --shadow-panel: 0 20px 60px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.34);
+  --shadow-menu: 0 12px 40px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.11);
+  --shadow-icon: 0 1px 3px rgba(0, 0, 0, 0.45);
+
+  --gallery-bg: #141717;
+  --gallery-strip: #1b1f1f;
+  --scroll-thumb: rgba(255, 255, 255, 0.18);
+}
+
+/* ------------------------------------------------------------------ reset */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--text);
+  background: transparent;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+  user-select: none;
+  cursor: default;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: default;
+}
+
+input {
+  font: inherit;
+  color: inherit;
+}
+
+::selection {
+  background: var(--accent-soft);
+}
+
+/* Thin macOS-style scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 6px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--text-3);
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Shared glyph wrapper */
+.glyph {
+  display: block;
+  flex: none;
+}
+
+.tag-dot {
+  display: inline-block;
+  border-radius: 50%;
+  flex: none;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.18);
+}
+
+.truncate {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}

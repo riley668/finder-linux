@@ -1,0 +1,1100 @@
+import { create } from "zustand";
+import { api, runtime } from "./lib/api";
+import type {
+  Bootstrap,
+  ConflictMode,
+  DirListing,
+  Entry,
+  GroupBy,
+  JobStatus,
+  RenameRule,
+  SortKey,
+  ViewMode,
+  Volume,
+} from "./lib/types";
+import { sortEntries } from "./lib/format";
+
+export interface DialogState {
+  kind: "newFolder" | "rename" | "info" | "goto" | "error" | "confirm" | "conflict" | "batchRename" | "compress";
+  title?: string;
+  message?: string;
+  path?: string;
+  value?: string;
+  paths?: string[];
+  /** Names that already exist at the destination (conflict sheet). */
+  names?: string[];
+  confirmLabel?: string;
+  onConfirm?: () => void;
+}
+
+export interface ContextState {
+  x: number;
+  y: number;
+  target: "file" | "background" | "sidebar";
+  path?: string;
+  sidebar?: { type: string; id: string };
+}
+
+export interface Toast {
+  id: number;
+  text: string;
+  tone: "info" | "error" | "success";
+}
+
+export interface TabState {
+  id: string;
+  name: string;
+  cwd: string;
+  columnStart: string;
+  history: string[];
+  historyIndex: number;
+  selection: string[];
+}
+
+let tabCounter = 0;
+export const nextTabId = () => `tab-${++tabCounter}`;
+export const blankTab = (cwd: string): TabState => ({
+  id: nextTabId(),
+  name: "…",
+  cwd,
+  columnStart: cwd,
+  history: [],
+  historyIndex: -1,
+  selection: [],
+});
+
+const PREFS_KEY = "finder.prefs.v1";
+/**
+ * The clipboard lives in localStorage, not just in memory: every Finder window
+ * is a separate webview in Tauri (and a separate tab in the browser), so an
+ * in-memory clipboard would be invisible to the window you paste into.
+ */
+const CLIPBOARD_KEY = "finder.clipboard.v1";
+
+export interface Clipboard {
+  paths: string[];
+  cut: boolean;
+}
+
+function readClipboard(): Clipboard | null {
+  try {
+    const raw = localStorage.getItem(CLIPBOARD_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Clipboard;
+    if (!Array.isArray(parsed?.paths) || !parsed.paths.length) return null;
+    return { paths: parsed.paths.filter((p) => typeof p === "string"), cut: !!parsed.cut };
+  } catch {
+    return null;
+  }
+}
+
+function writeClipboard(clip: Clipboard | null) {
+  try {
+    if (clip && clip.paths.length) localStorage.setItem(CLIPBOARD_KEY, JSON.stringify(clip));
+    else localStorage.removeItem(CLIPBOARD_KEY);
+  } catch {
+    /* storage may be unavailable; the in-memory copy still works */
+  }
+}
+
+/** Tauri rejects with plain strings; browsers with Error objects. */
+export function errorText(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e && typeof e === "object" && "message" in e) return String((e as Error).message);
+  return "Something went wrong.";
+}
+
+export type Prefs = {
+  viewMode: ViewMode;
+  sortKey: SortKey;
+  sortDir: 1 | -1;
+  groupBy: GroupBy;
+  iconSize: number;
+  showHidden: boolean;
+  sidebarWidth: number;
+  singleClickOpen: boolean;
+  autoMount: boolean;
+  theme: "dark" | "light" | "system";
+  sectionOpen: Record<string, boolean>;
+  extraFavorites: { label: string; path: string }[];
+};
+
+export const DEFAULT_PREFS: Prefs = {
+  viewMode: "icon",
+  sortKey: "name",
+  sortDir: 1,
+  groupBy: "none",
+  iconSize: 84,
+  showHidden: false,
+  sidebarWidth: 232,
+  singleClickOpen: true,
+  autoMount: true,
+  theme: "dark",
+  sectionOpen: { favorites: true, locations: true, tags: true, recent: true },
+  extraFavorites: [],
+};
+
+function loadPrefs(): Prefs {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return DEFAULT_PREFS;
+    return { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<Prefs>) };
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
+interface FinderStore extends Prefs {
+  boot: Bootstrap | null;
+  tabs: TabState[];
+  activeTabId: string;
+  cwd: string;
+  columnStart: string;
+  history: string[];
+  historyIndex: number;
+  listing: DirListing | null;
+  entries: Entry[];
+  loading: boolean;
+  error: string | null;
+  selection: string[];
+  anchor: string | null;
+  renaming: string | null;
+  query: string;
+  searching: boolean;
+  searchResults: Entry[] | null;
+  clipboard: { paths: string[]; cut: boolean } | null;
+  quickLook: number | null; // index into visible list
+  context: ContextState | null;
+  dialog: DialogState | null;
+  toasts: Toast[];
+  tags: Record<string, string[]>;
+  volumes: Volume[];
+  recent: { path: string; name: string; modified: number; is_dir: boolean; kind: string }[];
+  statusText: string | null;
+  sidebarCollapsed: boolean;
+  tagFilter: string | null;
+  settingsOpen: boolean;
+
+  init: () => Promise<void>;
+  navigate: (path: string, opts?: { push?: boolean; columnReset?: boolean }) => Promise<void>;
+  newTab: (path?: string) => Promise<void>;
+  closeTab: (id?: string) => Promise<void>;
+  activateTab: (id: string) => Promise<void>;
+  cycleTab: (delta: number) => Promise<void>;
+  back: () => void;
+  forward: () => void;
+  up: () => void;
+  refresh: () => Promise<void>;
+  setSelection: (paths: string[], anchor?: string | null) => void;
+  toggleSelection: (path: string, additive: boolean, range?: boolean) => void;
+  selectAll: () => void;
+  setViewMode: (mode: ViewMode) => void;
+  setSort: (key: SortKey) => void;
+  setGroup: (groupBy: GroupBy) => void;
+  setIconSize: (size: number) => void;
+  setShowHidden: (show: boolean) => void;
+  setSingleClickOpen: (v: boolean) => void;
+  setAutoMount: (v: boolean) => void;
+  refreshVolumes: () => Promise<void>;
+  scheduleOpen: (entry: Entry) => void;
+  cancelPendingOpen: () => void;
+  setSidebarWidth: (w: number) => void;
+  toggleSection: (key: string) => void;
+  setTheme: (theme: "system" | "light" | "dark") => void;
+  setQuery: (q: string) => void;
+  runSearch: (q: string) => Promise<void>;
+  setRenaming: (path: string | null) => void;
+  setQuickLook: (index: number | null) => void;
+  stepQuickLook: (delta: number) => void;
+  setContext: (ctx: ContextState | null) => void;
+  setDialog: (d: DialogState | null) => void;
+  toast: (text: string, tone?: Toast["tone"]) => void;
+  dismissToast: (id: number) => void;
+  setStatus: (text: string | null) => void;
+  setSidebarCollapsed: (v: boolean) => void;
+  setTagFilter: (tag: string | null) => void;
+  setSettingsOpen: (open: boolean) => void;
+  resetSettings: () => void;
+  copySelection: (cut: boolean) => void;
+  paste: (dest?: string) => Promise<void>;
+  /** Start a background copy/move, asking about conflicts when needed. */
+  startTransfer: (
+    kind: "copy" | "move",
+    paths: string[],
+    dest: string,
+    mode?: ConflictMode,
+  ) => Promise<void>;
+  /** Answer the conflict sheet: keep both, replace or skip. */
+  resolveTransfer: (mode: ConflictMode) => Promise<void>;
+  cancelJob: (id: string) => Promise<void>;
+  dismissJob: (id: string) => void;
+  jobs: JobStatus[];
+  pendingTransfer: { kind: "copy" | "move"; paths: string[]; dest: string } | null;
+  undoLabel: string | null;
+  undo: () => Promise<void>;
+  refreshUndo: () => Promise<void>;
+  openBatchRename: (paths: string[]) => void;
+  applyBatchRename: (paths: string[], rule: RenameRule) => Promise<void>;
+  compressPaths: (paths: string[], name: string, format: string) => Promise<void>;
+  extractPaths: (paths: string[]) => Promise<void>;
+  newFolder: (name: string) => Promise<void>;
+  doRename: (path: string, name: string) => Promise<void>;
+  trashPaths: (paths: string[]) => Promise<void>;
+  deletePaths: (paths: string[]) => Promise<void>;
+  duplicatePaths: (paths: string[]) => Promise<void>;
+  moveTo: (paths: string[], dest: string) => Promise<void>;
+  toggleTag: (path: string, tag: string) => Promise<void>;
+  addFavorite: (path: string) => void;
+  removeFavorite: (path: string) => void;
+  checkConflicts: (paths: string[], dest: string) => Entry[];
+  visibleEntries: () => Entry[];
+  openEntry: (entry: Entry) => Promise<void>;
+}
+
+let toastId = 1;
+/** Where each transfer is heading, so finished jobs can refresh the right pane. */
+const jobDest = new Map<string, string>();
+/** Devices we already tried to auto-mount in this session. */
+const mountAttempted = new Set<string>();
+/** Pending single-click open, cancelled when another click arrives first. */
+let pendingOpen: number | null = null;
+
+export const useStore = create<FinderStore>((set, get) => {
+  const savePrefs = () => {
+    const s = get();
+    const prefs: Prefs = {
+      viewMode: s.viewMode,
+      sortKey: s.sortKey,
+      sortDir: s.sortDir,
+      groupBy: s.groupBy,
+      iconSize: s.iconSize,
+      showHidden: s.showHidden,
+      sidebarWidth: s.sidebarWidth,
+      singleClickOpen: s.singleClickOpen,
+      autoMount: s.autoMount,
+      theme: s.theme,
+      sectionOpen: s.sectionOpen,
+      extraFavorites: s.extraFavorites,
+    };
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  };
+
+  const computeEntries = (): Entry[] => {
+    const s = get();
+    const tagOk = (e: Entry) => !s.tagFilter || (s.tags[e.path] ?? []).includes(s.tagFilter);
+    if (s.searchResults) {
+      return sortEntries(
+        s.searchResults.filter((e) => (s.showHidden || !e.hidden) && tagOk(e)),
+        s.sortKey,
+        s.sortDir,
+      );
+    }
+    const list = s.listing?.entries ?? [];
+    return sortEntries(
+      list.filter((e) => (s.showHidden || !e.hidden) && tagOk(e)),
+      s.sortKey,
+      s.sortDir,
+    );
+  };
+
+  const applyListing = () => set({ entries: computeEntries() });
+
+  /** Copy live view state into the active tab record. */
+  const patchActiveTab = (patch: Partial<TabState> = {}) => {
+    const st = get();
+    if (!st.tabs.length) return;
+    set({
+      tabs: st.tabs.map((t) =>
+        t.id === st.activeTabId
+          ? {
+              ...t,
+              cwd: st.cwd,
+              name: st.listing?.name ?? t.name,
+              columnStart: st.columnStart,
+              history: st.history,
+              historyIndex: st.historyIndex,
+              selection: st.selection,
+              ...patch,
+            }
+          : t,
+      ),
+    });
+  };
+
+  return {
+    ...loadPrefs(),
+    boot: null,
+    tabs: [],
+    activeTabId: "",
+    cwd: "",
+    columnStart: "/",
+    history: [],
+    historyIndex: -1,
+    listing: null,
+    entries: [],
+    loading: false,
+    error: null,
+    selection: [],
+    anchor: null,
+    renaming: null,
+    query: "",
+    searching: false,
+    searchResults: null,
+    clipboard: readClipboard(),
+    quickLook: null,
+    context: null,
+    dialog: null,
+    toasts: [],
+    tags: {},
+    volumes: [],
+    recent: [],
+    statusText: null,
+    sidebarCollapsed: false,
+    tagFilter: null,
+    settingsOpen: false,
+    jobs: [],
+    pendingTransfer: null,
+    undoLabel: null,
+
+    init: async () => {
+      try {
+        const boot = await api.bootstrap();
+        const first = blankTab(boot.home);
+        set({
+          boot,
+          volumes: boot.volumes,
+          tags: boot.tags,
+          recent: boot.recent,
+          tabs: [first],
+          activeTabId: first.id,
+        });
+        await get().navigate(boot.home, { push: true, columnReset: true });
+        void get().refreshUndo();
+        // Keep the Locations list live: native events in Tauri, polling in a tab.
+        if (runtime === "tauri") {
+          const { listen } = await import("@tauri-apps/api/event");
+          await listen<Volume[]>("volumes://changed", (event) => {
+            set({ volumes: event.payload });
+            void get().refreshVolumes();
+          });
+        } else {
+          window.setInterval(() => {
+            if (!document.hidden) void get().refreshVolumes();
+          }, 5000);
+        }
+        window.addEventListener("focus", () => {
+          // Another window may have copied or moved things meanwhile.
+          set({ clipboard: readClipboard() });
+          void get().refreshVolumes();
+        });
+        // Tabs in the browser get a storage event when a sibling copies.
+        window.addEventListener("storage", (event) => {
+          if (event.key === CLIPBOARD_KEY) set({ clipboard: readClipboard() });
+        });
+        void get().refreshVolumes();
+        // Phones come from a cache that a worker thread fills within a few
+        // hundred ms (GVfs is slow), so ask again shortly after start-up.
+        window.setTimeout(() => void get().refreshVolumes(), 900);
+      } catch (e) {
+        set({ error: (e as Error).message });
+      }
+    },
+
+    navigate: async (path, opts) => {
+      const s = get();
+      set({ loading: true, error: null, query: "", searchResults: null, renaming: null });
+      try {
+        const listing = await api.list(path);
+        const history = [...s.history];
+        let index = s.historyIndex;
+        if (opts?.push !== false) {
+          const existing = index >= 0 ? history[index] : null;
+          if (existing !== listing.path) {
+            history.splice(index + 1);
+            history.push(listing.path);
+            index = history.length - 1;
+          }
+        }
+        set({
+          listing,
+          cwd: listing.path,
+          history,
+          historyIndex: index,
+          loading: false,
+          selection: [],
+          anchor: null,
+          quickLook: null,
+          columnStart: opts?.columnReset ? listing.path : get().columnStart,
+          statusText: null,
+          tagFilter: null,
+        });
+        applyListing();
+        patchActiveTab({
+          cwd: listing.path,
+          name: listing.name,
+          history,
+          historyIndex: index,
+          selection: [],
+        });
+      } catch (e) {
+        const message = (e as Error).message;
+        set({ loading: false, error: message });
+        get().toast(message, "error");
+      }
+    },
+
+    back: () => {
+      const { history, historyIndex } = get();
+      if (historyIndex > 0) {
+        const target = history[historyIndex - 1];
+        set({ historyIndex: historyIndex - 1 });
+        void get().navigate(target, { push: false });
+      }
+    },
+
+    forward: () => {
+      const { history, historyIndex } = get();
+      if (historyIndex < history.length - 1) {
+        const target = history[historyIndex + 1];
+        set({ historyIndex: historyIndex + 1 });
+        void get().navigate(target, { push: false });
+      }
+    },
+
+    up: () => {
+      const { listing, cwd } = get();
+      if (listing?.parent && listing.parent !== cwd) {
+        void get().navigate(listing.parent);
+      }
+    },
+
+    /* ------------------------------------------------------------- tabs */
+
+    newTab: async (path) => {
+      const st = get();
+      patchActiveTab();
+      const target = path ?? st.cwd;
+      const tab = blankTab(target);
+      set({
+        tabs: [...get().tabs, tab],
+        activeTabId: tab.id,
+        history: [],
+        historyIndex: -1,
+        columnStart: target,
+        selection: [],
+        quickLook: null,
+      });
+      await get().navigate(target, { push: true, columnReset: true });
+    },
+
+    closeTab: async (id) => {
+      const st = get();
+      const closing = id ?? st.activeTabId;
+      if (st.tabs.length <= 1) {
+        // Last tab: closing it closes the window, like a real tabbed app.
+        void api.closeWindow();
+        return;
+      }
+      const index = st.tabs.findIndex((t) => t.id === closing);
+      const remaining = st.tabs.filter((t) => t.id !== closing);
+      const wasActive = closing === st.activeTabId;
+      const nextActive = wasActive
+        ? remaining[Math.min(Math.max(index, 0), remaining.length - 1)].id
+        : st.activeTabId;
+      set({ tabs: remaining });
+      if (wasActive) await get().activateTab(nextActive);
+    },
+
+    activateTab: async (id) => {
+      const st = get();
+      if (id === st.activeTabId) return;
+      const tab = st.tabs.find((t) => t.id === id);
+      if (!tab) return;
+      patchActiveTab();
+      set({
+        activeTabId: id,
+        history: tab.history,
+        historyIndex: tab.historyIndex,
+        columnStart: tab.columnStart,
+        selection: [],
+        quickLook: null,
+        renaming: null,
+      });
+      await get().navigate(tab.cwd, { push: false });
+      const keep = new Set(get().entries.map((e) => e.path));
+      set({ selection: tab.selection.filter((p) => keep.has(p)) });
+    },
+
+    cycleTab: async (delta) => {
+      const st = get();
+      if (st.tabs.length < 2) return;
+      const index = st.tabs.findIndex((t) => t.id === st.activeTabId);
+      const next = (index + delta + st.tabs.length) % st.tabs.length;
+      await get().activateTab(st.tabs[next].id);
+    },
+
+    refresh: async () => {
+      const s = get();
+      if (!s.cwd) return;
+      try {
+        if (s.searchResults && s.query) {
+          await get().runSearch(s.query);
+          return;
+        }
+        const listing = await api.list(s.cwd);
+        set({ listing, error: null });
+        applyListing();
+        const alive = new Set(get().entries.map((e) => e.path));
+        set({ selection: get().selection.filter((p) => alive.has(p)) });
+      } catch (e) {
+        get().toast((e as Error).message, "error");
+      }
+    },
+
+    setSelection: (paths, anchor) => set({ selection: paths, anchor: anchor ?? null }),
+
+    toggleSelection: (path, additive, range) => {
+      const s = get();
+      const entries = s.entries;
+      if (range && s.anchor) {
+        const from = entries.findIndex((e) => e.path === s.anchor);
+        const to = entries.findIndex((e) => e.path === path);
+        if (from >= 0 && to >= 0) {
+          const [a, b] = from < to ? [from, to] : [to, from];
+          const paths = entries.slice(a, b + 1).map((e) => e.path);
+          set({ selection: additive ? Array.from(new Set([...s.selection, ...paths])) : paths });
+          return;
+        }
+      }
+      if (additive) {
+        const has = s.selection.includes(path);
+        set({
+          selection: has ? s.selection.filter((p) => p !== path) : [...s.selection, path],
+          anchor: path,
+        });
+      } else {
+        set({ selection: [path], anchor: path });
+      }
+    },
+
+    selectAll: () => set({ selection: get().entries.map((e) => e.path) }),
+
+    setViewMode: (viewMode) => {
+      set({ viewMode });
+      savePrefs();
+    },
+
+    setSort: (key) => {
+      const s = get();
+      if (s.sortKey === key) {
+        set({ sortDir: (s.sortDir === 1 ? -1 : 1) as 1 | -1 });
+      } else {
+        set({ sortKey: key, sortDir: 1 });
+      }
+      savePrefs();
+      applyListing();
+    },
+
+    setGroup: (groupBy) => {
+      set({ groupBy });
+      savePrefs();
+    },
+
+    setIconSize: (iconSize) => {
+      set({ iconSize: Math.min(180, Math.max(48, iconSize)) });
+      savePrefs();
+    },
+
+    setShowHidden: (showHidden) => {
+      set({ showHidden });
+      savePrefs();
+      applyListing();
+    },
+
+    setSingleClickOpen: (singleClickOpen) => {
+      set({ singleClickOpen });
+      savePrefs();
+    },
+
+    setAutoMount: (autoMount) => {
+      set({ autoMount });
+      savePrefs();
+      if (autoMount) void get().refreshVolumes();
+    },
+
+    /** Re-read the volume table, and connect new removable media if asked to. */
+    refreshVolumes: async () => {
+      let list: Volume[];
+      try {
+        list = await api.volumes();
+      } catch {
+        return;
+      }
+      set({ volumes: list });
+      if (!get().autoMount) return;
+
+      const fresh = list.filter(
+        (v) => !v.mounted && !!v.device && (v.kind === "external" || v.kind === "phone"),
+      );
+      for (const volume of fresh) {
+        const target = volume.device as string;
+        // One attempt per device per session; the sidebar can retry by hand.
+        if (mountAttempted.has(target)) continue;
+        mountAttempted.add(target);
+        try {
+          await api.mount(target);
+          const after = await api.volumes();
+          set({ volumes: after });
+          get().toast(`“${volume.name}” connected`, "success");
+        } catch {
+          // A dismissed polkit prompt is not an error worth a modal.
+        }
+      }
+    },
+
+    // The short delay lets a double-click cancel the first click's open, so one
+    // gesture never launches two windows.
+    scheduleOpen: (entry) => {
+      if (pendingOpen) window.clearTimeout(pendingOpen);
+      pendingOpen = window.setTimeout(() => {
+        pendingOpen = null;
+        void get().openEntry(entry);
+      }, 190);
+    },
+
+    cancelPendingOpen: () => {
+      if (pendingOpen) {
+        window.clearTimeout(pendingOpen);
+        pendingOpen = null;
+      }
+    },
+
+    setSidebarWidth: (w) => {
+      set({ sidebarWidth: Math.min(400, Math.max(170, w)) });
+      savePrefs();
+    },
+
+    toggleSection: (key) => {
+      set({ sectionOpen: { ...get().sectionOpen, [key]: !get().sectionOpen[key] } });
+      savePrefs();
+    },
+
+    setTheme: (theme) => {
+      set({ theme });
+      savePrefs();
+    },
+
+    setQuery: (query) => set({ query }),
+
+    runSearch: async (query) => {
+      const s = get();
+      const q = query.trim();
+      if (!q) {
+        set({ searchResults: null, searching: false, entries: computeEntries() });
+        return;
+      }
+      set({ searching: true, quickLook: null });
+      try {
+        const results = await api.search(s.cwd, q, 400);
+        set({ searchResults: results, searching: false, selection: [] });
+        applyListing();
+      } catch (e) {
+        set({ searching: false });
+        get().toast((e as Error).message, "error");
+      }
+    },
+
+    setRenaming: (renaming) => set({ renaming }),
+
+    setQuickLook: (index) => set({ quickLook: index }),
+
+    stepQuickLook: (delta) => {
+      const s = get();
+      if (s.quickLook === null) return;
+      const next = s.quickLook + delta;
+      if (next < 0 || next >= s.entries.length) return;
+      set({ quickLook: next, selection: [s.entries[next].path], anchor: s.entries[next].path });
+    },
+
+    setContext: (context) => set({ context }),
+
+    setDialog: (dialog) => set({ dialog }),
+
+    toast: (text, tone = "info") => {
+      const id = toastId++;
+      set({ toasts: [...get().toasts, { id, text, tone }] });
+      window.setTimeout(() => get().dismissToast(id), 4200);
+    },
+
+    dismissToast: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
+
+    setStatus: (statusText) => set({ statusText }),
+
+    setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
+
+    setTagFilter: (tagFilter) => set({ tagFilter, selection: [] }),
+
+    setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+
+    resetSettings: () => {
+      // Wipe the persisted block and fall back to the shipped defaults.
+      localStorage.removeItem(PREFS_KEY);
+      set({
+        ...DEFAULT_PREFS,
+        settingsOpen: true,
+        selection: [],
+      });
+      const s = get();
+      void s.refresh();
+    },
+
+    copySelection: (cut) => {
+      const { selection } = get();
+      if (!selection.length) return;
+      const clip: Clipboard = { paths: selection, cut };
+      writeClipboard(clip);
+      set({ clipboard: clip });
+      get().toast(
+        `${cut ? "Cut" : "Copied"} ${selection.length} item${selection.length > 1 ? "s" : ""}`,
+      );
+    },
+
+    paste: async (dest) => {
+      const s = get();
+      // Prefer storage: another window may have set the clipboard.
+      const clip = readClipboard() ?? s.clipboard;
+      if (!clip || !clip.paths.length) {
+        // Only complain when the user explicitly asked (menu), not on stray keys.
+        if (dest) get().toast("Nothing to paste — copy some items first.", "info");
+        return;
+      }
+      const target = dest ?? s.cwd;
+      const alreadyHere = clip.paths.every((p) => p.slice(0, p.lastIndexOf("/")) === target);
+      if (alreadyHere) {
+        // Cut-and-paste back into the same folder: nothing moves, keep the
+        // clipboard so the items can still be pasted somewhere else.
+        get().toast("Those items are already here — nothing to paste.", "info");
+        return;
+      }
+      if (clip.cut) {
+        writeClipboard(null);
+        set({ clipboard: null });
+      }
+      await get().startTransfer(clip.cut ? "move" : "copy", clip.paths, target);
+    },
+
+    startTransfer: async (kind, paths, dest, mode) => {
+      if (!paths.length) return;
+      const verb = kind === "move" ? "Move" : "Copy";
+      try {
+        if (!mode) {
+          // Ask before clobbering anything that is already there.
+          const names = paths.map((p) => p.split("/").pop() ?? p);
+          const clash = await api.conflicts(names, dest);
+          if (clash.length) {
+            set({
+              pendingTransfer: { kind, paths, dest },
+              dialog: {
+                kind: "conflict",
+                title:
+                  clash.length === 1
+                    ? `An item named “${clash[0]}” already exists`
+                    : `${clash.length} items already exist`,
+                message: `“${dest.split("/").pop() || "/"}” already contains ${
+                  clash.length === 1 ? "an item with that name" : "items with those names"
+                }. What would you like to do?`,
+                names: clash,
+              },
+            });
+            return;
+          }
+        }
+        const id = await api.transfer(kind, paths, dest, mode ?? "rename");
+        jobDest.set(id, dest);
+        set({
+          jobs: [
+            ...get().jobs,
+            {
+              id,
+              kind,
+              phase: "running",
+              total: paths.length,
+              done: 0,
+              current: "",
+              bytes_done: 0,
+              bytes_total: 0,
+              copied: 0,
+              skipped: 0,
+              replaced: 0,
+              error: null,
+              conflicts: [],
+              can_undo: true,
+            },
+          ],
+        });
+        trackJob(id);
+        get().setStatus(`${verb}ing ${paths.length} item${paths.length === 1 ? "" : "s"}…`);
+      } catch (e) {
+        get().toast(errorText(e), "error");
+      }
+    },
+
+    resolveTransfer: async (mode) => {
+      const pending = get().pendingTransfer;
+      set({ pendingTransfer: null, dialog: null });
+      if (!pending) return;
+      await get().startTransfer(pending.kind, pending.paths, pending.dest, mode);
+    },
+
+    cancelJob: async (id) => {
+      await api.cancelJob(id).catch(() => false);
+    },
+
+    dismissJob: (id) => {
+      set({ jobs: get().jobs.filter((j) => j.id !== id) });
+      void api.forgetJob(id).catch(() => undefined);
+    },
+
+    refreshUndo: async () => {
+      try {
+        const peek = await api.undoPeek();
+        set({ undoLabel: peek?.label ?? null });
+      } catch {
+        set({ undoLabel: null });
+      }
+    },
+
+    undo: async () => {
+      try {
+        const label = await api.undo();
+        get().toast(`Undid: ${label}`, "success");
+        set({ selection: [] });
+        await get().refresh();
+        await get().refreshUndo();
+      } catch (e) {
+        get().toast(errorText(e), "error");
+        await get().refreshUndo();
+      }
+    },
+
+    openBatchRename: (paths) => {
+      if (!paths.length) return;
+      set({
+        dialog: { kind: "batchRename", paths, title: `Rename ${paths.length} items` },
+      });
+    },
+
+    applyBatchRename: async (paths, rule) => {
+      try {
+        const done = await api.renameApply(paths, rule);
+        await get().refresh();
+        await get().refreshUndo();
+        set({ selection: done.map(([to]) => to) });
+        get().toast(`Renamed ${done.length} item${done.length === 1 ? "" : "s"}`, "success");
+      } catch (e) {
+        get().toast(errorText(e), "error");
+      }
+    },
+
+    compressPaths: async (paths, name, format) => {
+      const s = get();
+      const ext = format === "zip" ? "zip" : format === "tar" ? "tar" : "tar.gz";
+      const dest = `${s.cwd}/${name}.${ext}`;
+      try {
+        const made = await api.compress(paths, dest);
+        await get().refresh();
+        await get().refreshUndo();
+        get().toast(`Created “${made.split("/").pop()}”`, "success");
+      } catch (e) {
+        get().toast(errorText(e), "error");
+      }
+    },
+
+    extractPaths: async (paths) => {
+      const s = get();
+      try {
+        const created = await api.extract(paths, s.cwd);
+        await get().refresh();
+        await get().refreshUndo();
+        const n = created.length;
+        get().toast(n ? `Extracted ${n} item${n === 1 ? "" : "s"}` : "Nothing to extract", "success");
+      } catch (e) {
+        get().toast(errorText(e), "error");
+      }
+    },
+
+    newFolder: async (name) => {
+      const s = get();
+      try {
+        const made = await api.createFolder(s.cwd, name);
+        await get().refresh();
+        set({ selection: [made], anchor: made, renaming: made });
+      } catch (e) {
+        get().toast((e as Error).message, "error");
+      }
+    },
+
+    doRename: async (path, name) => {
+      try {
+        const made = await api.rename(path, name);
+        set({ renaming: null });
+        await get().refresh();
+        set({ selection: [made], anchor: made });
+      } catch (e) {
+        get().toast((e as Error).message, "error");
+      }
+    },
+
+    trashPaths: async (paths) => {
+      if (!paths.length) return;
+      try {
+        await api.trash(paths);
+        set({ selection: [] });
+        await get().refresh();
+        get().toast(`Moved ${paths.length} item${paths.length > 1 ? "s" : ""} to the Trash`, "success");
+      } catch (e) {
+        get().toast((e as Error).message, "error");
+      }
+    },
+
+    deletePaths: async (paths) => {
+      if (!paths.length) return;
+      try {
+        await api.remove(paths);
+        set({ selection: [] });
+        await get().refresh();
+        get().toast(`Deleted ${paths.length} item${paths.length > 1 ? "s" : ""}`, "success");
+      } catch (e) {
+        get().toast((e as Error).message, "error");
+      }
+    },
+
+    duplicatePaths: async (paths) => {
+      try {
+        let last = "";
+        for (const p of paths) last = await api.duplicate(p);
+        await get().refresh();
+        if (last) set({ selection: [last], anchor: last });
+      } catch (e) {
+        get().toast((e as Error).message, "error");
+      }
+    },
+
+    moveTo: async (paths, dest) => {
+      if (!paths.length || dest === get().cwd) return;
+      set({ selection: [] });
+      await get().startTransfer("move", paths, dest);
+    },
+
+    toggleTag: async (path, tag) => {
+      const current = get().tags[path] ?? [];
+      const add = !current.includes(tag);
+      try {
+        const tags = await api.setTag(path, tag, add);
+        set({ tags });
+      } catch (e) {
+        get().toast((e as Error).message, "error");
+      }
+    },
+
+    addFavorite: (path) => {
+      const s = get();
+      const name = path.split("/").filter(Boolean).pop() ?? path;
+      if (s.extraFavorites.some((f) => f.path === path)) return;
+      set({ extraFavorites: [...s.extraFavorites, { label: name, path }] });
+      savePrefs();
+      get().toast(`Added “${name}” to the sidebar`, "success");
+    },
+
+    removeFavorite: (path) => {
+      set({ extraFavorites: get().extraFavorites.filter((f) => f.path !== path) });
+      savePrefs();
+    },
+
+    checkConflicts: (paths, dest) => {
+      const existing = new Set(get().entries.map((e) => e.name));
+      return paths
+        .filter((p) => p !== dest)
+        .map((p) => p.slice(p.lastIndexOf("/") + 1))
+        .map((name) => ({
+          name,
+          clash: existing.has(name),
+        }))
+        .filter((x) => x.clash)
+        .map((x) => ({ name: x.name } as Entry));
+    },
+
+    visibleEntries: () => get().entries,
+
+    openEntry: async (entry) => {
+      if (entry.is_dir) {
+        await get().navigate(entry.path);
+      } else {
+        await api.open(entry.path).catch((e) => get().toast((e as Error).message, "error"));
+      }
+    },
+  };
+});
+
+/**
+ * Poll one transfer until it finishes, then refresh and clear the card.
+ * Polling (rather than Tauri events) keeps both transports identical.
+ */
+function trackJob(id: string) {
+  const tick = async () => {
+    const store = useStore.getState();
+    let status;
+    try {
+      status = await api.jobStatus(id);
+    } catch {
+      store.dismissJob(id);
+      return;
+    }
+    if (!status) {
+      store.dismissJob(id);
+      return;
+    }
+    useStore.setState({ jobs: useStore.getState().jobs.map((j) => (j.id === id ? status! : j)) });
+    if (status.phase === "running") {
+      window.setTimeout(() => void tick(), 220);
+      return;
+    }
+
+    const dest = jobDest.get(id) ?? "";
+    jobDest.delete(id);
+    useStore.setState({ statusText: null });
+    const state = useStore.getState();
+    if (status.phase === "done") {
+      const where = dest.split("/").pop() || "/";
+      const skipped = status.skipped ? `, ${status.skipped} skipped` : "";
+      state.toast(
+        `${status.kind === "move" ? "Moved" : "Copied"} ${status.done} item${
+          status.done === 1 ? "" : "s"
+        } to “${where}”${skipped}`,
+        "success",
+      );
+    } else if (status.phase === "cancelled") {
+      state.toast(
+        `Stopped after ${status.done} item${status.done === 1 ? "" : "s"}`,
+        "info",
+      );
+    } else if (status.error) {
+      state.toast(status.error, "error");
+    }
+    await state.refresh();
+    await state.refreshUndo();
+    // Leave the finished card up for a moment so the result is visible.
+    window.setTimeout(() => useStore.getState().dismissJob(id), 3200);
+  };
+  void tick();
+}
+
+/** Keep the DOM theme attribute in sync with the preference. */
+export function applyTheme(theme: "system" | "light" | "dark") {
+  const root = document.documentElement;
+  const dark =
+    theme === "dark" ||
+    (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  root.dataset.theme = dark ? "dark" : "light";
+  root.style.colorScheme = dark ? "dark" : "light";
+}

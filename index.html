@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Finder</title>
+    <!--
+      The window frame is drawn here, in plain HTML and CSS, so it paints as soon
+      as the document parses. WebKit needs a few hundred milliseconds to load the
+      React bundle, and without this the window would be empty for that long
+      (it is frameless and transparent, so "empty" means invisible).
+      React replaces everything inside #root once it mounts.
+    -->
+    <script>
+      // Apply the saved theme before the first paint, so the boot frame does not
+      // flash white on a dark setup (React applies it again when it mounts).
+      (function () {
+        try {
+          var prefs = JSON.parse(localStorage.getItem("finder.prefs.v1") || "{}");
+          var theme = prefs.theme || "dark";
+          var dark =
+            theme === "dark" ||
+            (theme === "system" &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.dataset.theme = dark ? "dark" : "light";
+          document.documentElement.style.colorScheme = dark ? "dark" : "light";
+          if (typeof prefs.sidebarWidth === "number") {
+            document.documentElement.style.setProperty(
+              "--sidebar-w",
+              prefs.sidebarWidth + "px",
+            );
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <style>
+      html, body { height: 100%; margin: 0; }
+      body {
+        background: #ececec;
+        font-family: -apple-system, "Inter", "Segoe UI", sans-serif;
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      html[data-theme="dark"] body { background: #1a1e1e; }
+      .boot {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+      }
+      .boot-toolbar {
+        height: 52px;
+        flex: none;
+        border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+      }
+      html[data-theme="dark"] .boot-toolbar,
+      html[data-theme="dark"] .boot-sidebar {
+        border-color: rgba(255, 255, 255, 0.08);
+      }
+      .boot-body { flex: 1; display: flex; min-height: 0; }
+      .boot-content { flex: 1; }
+      .boot-sidebar {
+        width: var(--sidebar-w, 232px);
+        flex: none;
+        border-left: 1px solid rgba(0, 0, 0, 0.1);
+        background: rgba(0, 0, 0, 0.02);
+      }
+      html[data-theme="dark"] .boot-sidebar { background: rgba(255, 255, 255, 0.02); }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div class="boot" aria-hidden="true">
+        <div class="boot-toolbar"></div>
+        <div class="boot-body">
+          <div class="boot-content"></div>
+          <div class="boot-sidebar"></div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

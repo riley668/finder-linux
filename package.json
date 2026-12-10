@@ -1,0 +1,33 @@
+{
+  "name": "finder-linux",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "A macOS Finder-inspired file manager for Linux, with the sidebar on the RIGHT.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "bridge": "cargo run --release --manifest-path rust-core/Cargo.toml --bin finder-devserver",
+    "dev:all": "bash scripts/dev.sh",
+    "test:core": "cargo test --release --manifest-path rust-core/Cargo.toml",
+    "icons": "node scripts/gen-icons.mjs",
+    "tauri": "tauri",
+    "app": "tauri dev",
+    "app:build": "tauri build"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zustand": "^5.0.2"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11"
+  }
+}
