@@ -99,9 +99,14 @@ npm run build        # tsc --noEmit + vite build
 expandable folders), column (breadcrumb chain with a preview column), gallery (stage + metadata +
 thumbnail strip). Group by kind, date or size.
 
+**Opening files** — every file type opens in **nvim**, inside whichever terminal this machine has
+(kitty, foot, alacritty, ghostty, wezterm, gnome-terminal, konsole, xfce4-terminal, urxvt), started in
+the file's own folder. Handing files to `xdg-open` used to drop text files into a browser. “Open With
+Default App” in the context menu still reaches the desktop default when you want it.
+
 **Filesystem** — the clipboard is shared between windows (it lives in localStorage, because each
-Tauri window is its own webview), so you can copy in one window and paste in another; browse, open
-with the desktop default app, create folder, rename inline (name stem
+Tauri window is its own webview), so you can copy in one window and paste in another; browse, create
+folder, rename inline (name stem
 selected, extension preserved), copy/cut/paste, drag & drop onto folders and sidebar items, duplicate
 (“copy”, “copy 2”…), move, move to the freedesktop trash, permanent delete, Get Info (size, items,
 path, created/modified/accessed, `rwxr-xr-x`, owner, group), hidden-file toggle, recursive search,
