@@ -271,13 +271,20 @@ fn copy_paths_cmd(paths: Vec<String>) -> Result<(), String> {
     clipboard::copy_paths(&paths)
 }
 
-/// Open a file with the desktop's default application and remember it.
+/// Open a file in the editor (nvim in a terminal) and remember it.
 #[tauri::command]
 fn open_entry(path: String) -> Result<(), String> {
     let target = listing::resolve(&path);
     if target.is_dir() {
         return Err("Folders are opened inside the app.".to_string());
     }
+    let _ = store::remember_opened(&path);
+    apps::edit_in_terminal(&path)
+}
+
+/// Open a file with the desktop's own default application.
+#[tauri::command]
+fn open_default_cmd(path: String) -> Result<(), String> {
     let _ = store::remember_opened(&path);
     actions::open_with_system(&path)
 }
@@ -337,6 +344,7 @@ fn main() {
             mount_volume_cmd,
             unmount_volume_cmd,
             open_entry,
+            open_default_cmd,
             apps_for_cmd,
             open_with_cmd,
             open_terminal_cmd,

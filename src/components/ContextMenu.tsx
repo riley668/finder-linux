@@ -118,7 +118,7 @@ export function ContextMenu() {
         label="Open With Default App"
         icon="share"
         onClick={run(() => {
-          if (targetPath) void api.open(targetPath);
+          if (targetPath) void api.openDefault(targetPath);
         })}
       />
       <MenuItem

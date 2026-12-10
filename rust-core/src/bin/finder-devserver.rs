@@ -469,10 +469,18 @@ fn route(req: &Request) -> Reply {
         ("POST", "/api/opened") => {
             let p = req.str_body("path");
             match store::remember_opened(&p) {
-                Ok(_) => {
-                    let _ = actions::open_with_system(&p);
-                    ok(json!(true))
-                }
+                Ok(_) => match finder_core::apps::edit_in_terminal(&p) {
+                    Ok(_) => ok(json!(true)),
+                    Err(e) => err(e),
+                },
+                Err(e) => err(e),
+            }
+        }
+        ("POST", "/api/open-default") => {
+            let p = req.str_body("path");
+            let _ = store::remember_opened(&p);
+            match actions::open_with_system(&p) {
+                Ok(_) => ok(json!(true)),
                 Err(e) => err(e),
             }
         }

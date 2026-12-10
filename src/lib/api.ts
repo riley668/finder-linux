@@ -268,6 +268,15 @@ export const api = {
       ? invoke<void>("open_terminal_cmd", { path })
       : http<boolean>("/api/terminal", { path }).then(() => undefined),
 
+  /** Open a file in the editor (nvim in a terminal). */
   open: (path: string): Promise<void> =>
-    isTauri ? invoke<void>("open_entry", { path }) : http<boolean>("/api/opened", { path }).then(() => undefined),
+    isTauri
+      ? invoke<void>("open_entry", { path })
+      : http<boolean>("/api/opened", { path }).then(() => undefined),
+
+  /** Open with the desktop's own default application instead. */
+  openDefault: (path: string): Promise<void> =>
+    isTauri
+      ? invoke<void>("open_default_cmd", { path })
+      : http<boolean>("/api/open-default", { path }).then(() => undefined),
 };

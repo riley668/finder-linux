@@ -162,6 +162,80 @@ fn fallback_launch(app: &Path, target: &Path) -> Result<(), String> {
         .map_err(|e| format!("No application could open this file: {}", e))
 }
 
+/// The editor files are opened with.
+const EDITOR: &str = "nvim";
+
+/// Open `path` in the editor, inside a terminal window.
+///
+/// Opening a file from the browser used to hand it to `xdg-open`, which puts
+/// text files in whatever the desktop picked — often a browser. This always
+/// opens the editor instead; "Open With Default App" in the menu still reaches
+/// the desktop default when that is what you want.
+pub fn edit_in_terminal(path: &str) -> Result<(), String> {
+    let target = resolve(path);
+    if !target.exists() {
+        return Err(format!("“{}” can’t be found.", target.display()));
+    }
+    let dir = target
+        .parent()
+        .unwrap_or_else(|| Path::new("/"))
+        .to_path_buf();
+    let d = dir.to_string_lossy().to_string();
+    let f = target.to_string_lossy().to_string();
+
+    // (terminal, arguments before the command). Each entry below is a terminal
+    // that can be told to run a command, with the flag that sets the cwd.
+    let attempts: Vec<(&str, Vec<String>)> = vec![
+        ("kitty", vec!["--directory".into(), d.clone(), EDITOR.into(), f.clone()]),
+        ("foot", vec![format!("--working-directory={}", d), EDITOR.into(), f.clone()]),
+        (
+            "alacritty",
+            vec![
+                "--working-directory".into(),
+                d.clone(),
+                "-e".into(),
+                EDITOR.into(),
+                f.clone(),
+            ],
+        ),
+        ("ghostty", vec![format!("--working-directory={}", d), "-e".into(), EDITOR.into(), f.clone()]),
+        (
+            "wezterm",
+            vec![
+                "start".into(),
+                "--cwd".into(),
+                d.clone(),
+                "--".into(),
+                EDITOR.into(),
+                f.clone(),
+            ],
+        ),
+        (
+            "gnome-terminal",
+            vec![format!("--working-directory={}", d), "--".into(), EDITOR.into(), f.clone()],
+        ),
+        (
+            "konsole",
+            vec!["--workdir".into(), d.clone(), "-e".into(), EDITOR.into(), f.clone()],
+        ),
+        (
+            "xfce4-terminal",
+            vec![format!("--working-directory={}", d), "-x".into(), EDITOR.into(), f.clone()],
+        ),
+        ("x-terminal-emulator", vec!["-e".into(), EDITOR.into(), f.clone()]),
+        ("urxvt", vec!["-cd".into(), d.clone(), "-e".into(), EDITOR.into(), f.clone()]),
+    ];
+    for (bin, args) in attempts {
+        if std::process::Command::new(bin).args(&args).spawn().is_ok() {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "No terminal was found to run {} in.",
+        EDITOR
+    ))
+}
+
 /// Terminal emulators, most common first, with the flag that sets the folder.
 const TERMINALS: [(&str, &str); 8] = [
     ("x-terminal-emulator", "--working-directory="),
