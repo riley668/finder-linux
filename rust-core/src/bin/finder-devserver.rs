@@ -469,7 +469,7 @@ fn route(req: &Request) -> Reply {
         ("POST", "/api/opened") => {
             let p = req.str_body("path");
             match store::remember_opened(&p) {
-                Ok(_) => match finder_core::apps::edit_in_terminal(&p) {
+                Ok(_) => match finder_core::apps::open_best(&p) {
                     Ok(_) => ok(json!(true)),
                     Err(e) => err(e),
                 },

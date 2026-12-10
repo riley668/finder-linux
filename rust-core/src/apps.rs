@@ -164,6 +164,105 @@ fn fallback_launch(app: &Path, target: &Path) -> Result<(), String> {
 
 /// The editor files are opened with.
 const EDITOR: &str = "nvim";
+/// Image viewer, then video/audio player, most appropriate first. Each list
+/// falls back to the next entry, and finally to the desktop default, so a
+/// missing program never leaves a file unopenable.
+const IMAGE_VIEWERS: [&str; 3] = ["imv", "loupe", "eog"];
+const MEDIA_PLAYERS: [&str; 3] = ["mpv", "showtime", "celluloid"];
+
+/// What kind of thing a file is, for picking an application.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Target {
+    /// opend in the image viewer (imv).
+    Image,
+    /// Opened in the media player (mpv, else Showtime).
+    Media,
+    /// Opened in the editor (nvim) inside a terminal.
+    Text,
+    /// Handed to the desktop default: PDFs, archives, unknown binaries.
+    Default,
+}
+
+/// Classify a file. `looks_text` is the result of sniffing its first bytes, so
+/// extensions we do not know still land in the editor when they are text.
+pub fn target_for(ext: &str, looks_text: bool) -> Target {
+    if crate::model::is_image_ext(ext) {
+        return Target::Image;
+    }
+    if crate::model::is_video_ext(ext) || crate::model::is_audio_ext(ext) {
+        return Target::Media;
+    }
+    if crate::model::is_text_ext(ext) {
+        return Target::Text;
+    }
+    // PDFs and archives have a viewer of their own; never send them to nvim.
+    if matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "pdf" | "zip" | "tar" | "gz" | "tgz" | "xz" | "zst" | "bz2" | "7z" | "rar" | "iso"
+    ) {
+        return Target::Default;
+    }
+    if looks_text {
+        Target::Text
+    } else {
+        Target::Default
+    }
+}
+
+/// True when the first bytes have no NUL, i.e. the file is probably text.
+fn looks_text(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut buf = [0u8; 2048];
+    let Ok(n) = f.read(&mut buf) else {
+        return false;
+    };
+    !buf[..n].contains(&0)
+}
+
+fn spawn_first(bins: &[&str], target: &Path) -> bool {
+    bins.iter().any(|bin| {
+        std::process::Command::new(bin)
+            .arg(target)
+            .spawn()
+            .is_ok()
+    })
+}
+
+/// Open a file with the application that suits it best: imv for images, mpv
+/// (or Showtime) for audio and video, nvim for text, the desktop default for
+/// everything else. Every choice falls back rather than failing.
+pub fn open_best(path: &str) -> Result<(), String> {
+    let target = resolve(path);
+    if !target.exists() {
+        return Err(format!("“{}” can’t be found.", target.display()));
+    }
+    if target.is_dir() {
+        return Err("Folders are opened inside the app.".to_string());
+    }
+    let ext = target
+        .extension()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    match target_for(&ext, looks_text(&target)) {
+        Target::Image => {
+            if spawn_first(&IMAGE_VIEWERS, &target) {
+                return Ok(());
+            }
+            crate::actions::open_with_system(path)
+        }
+        Target::Media => {
+            if spawn_first(&MEDIA_PLAYERS, &target) {
+                return Ok(());
+            }
+            crate::actions::open_with_system(path)
+        }
+        Target::Text => edit_in_terminal(path),
+        Target::Default => crate::actions::open_with_system(path),
+    }
+}
 
 /// Open `path` in the editor, inside a terminal window.
 ///
@@ -281,6 +380,23 @@ mod tests {
         assert_eq!(entry_field(text, "Name").as_deref(), Some("Files"));
         assert_eq!(entry_field(text, "Exec").as_deref(), Some("nautilus %U"));
         assert_eq!(entry_field(text, "Missing"), None);
+    }
+
+    #[test]
+    fn picks_the_app_that_suits_the_file() {
+        assert_eq!(target_for("png", false), Target::Image);
+        assert_eq!(target_for("JPG", false), Target::Image);
+        assert_eq!(target_for("svg", true), Target::Image);
+        assert_eq!(target_for("mp4", false), Target::Media);
+        assert_eq!(target_for("mp3", false), Target::Media);
+        assert_eq!(target_for("lua", true), Target::Text);
+        assert_eq!(target_for("md", true), Target::Text);
+        // A viewer of its own, never the editor.
+        assert_eq!(target_for("pdf", false), Target::Default);
+        assert_eq!(target_for("zip", false), Target::Default);
+        // Unknown extension: follow the bytes.
+        assert_eq!(target_for("zig", true), Target::Text);
+        assert_eq!(target_for("bin", false), Target::Default);
     }
 
     #[test]

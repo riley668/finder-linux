@@ -271,15 +271,12 @@ fn copy_paths_cmd(paths: Vec<String>) -> Result<(), String> {
     clipboard::copy_paths(&paths)
 }
 
-/// Open a file in the editor (nvim in a terminal) and remember it.
+/// Open a file with the app that suits it (imv, mpv/Showtime, nvim, or the
+/// desktop default) and remember it.
 #[tauri::command]
 fn open_entry(path: String) -> Result<(), String> {
-    let target = listing::resolve(&path);
-    if target.is_dir() {
-        return Err("Folders are opened inside the app.".to_string());
-    }
     let _ = store::remember_opened(&path);
-    apps::edit_in_terminal(&path)
+    apps::open_best(&path)
 }
 
 /// Open a file with the desktop's own default application.
