@@ -108,10 +108,19 @@ path, created/modified/accessed, `rwxr-xr-x`, owner, group), hidden-file toggle,
 sorting/filtering, colour tags, recents (own log + `recently-used.xbel`), volume list with real
 capacities and unmount for removable media.
 
-**Undo** — every copy, move, rename, duplicate, new folder, trash, compress and extract is journalled
-in `$XDG_STATE_HOME/finder-linux/undo.json`, so `⌘Z` / `Ctrl+Z` (or the toolbar arrow, which names what
-it will reverse) undoes the last 30 operations — including restoring from the Trash. Undo survives a
-restart and is shared by every window.
+**Undo and redo** — every copy, move, rename, duplicate, new folder, trash, compress and extract is
+journalled in `$XDG_STATE_HOME/finder-linux/undo.json`, so `⌘Z` / `Ctrl+Z` (or the toolbar arrow,
+which names what it will reverse) undoes the last 30 operations — including restoring from the Trash.
+`⇧⌘Z` / `Ctrl+Shift+Z` redoes them: each journal entry records how to repeat itself (which files to
+copy again, which folder to re-create, which archive to unpack), so redo works after a restart too.
+Both stacks survive a restart and are shared by every window.
+
+**Stays current** — the visible folder is re-read every couple of seconds while the window is in
+front, so a file another app writes (a download, a build, a phone drop) appears without pressing ⌘R.
+Nothing is re-rendered when the folder has not changed.
+
+**Get Info measures folders** — size and item count are the whole tree, not just the direct children
+(bounded so a folder with a million files still answers immediately; it then says “at least”).
 
 **Transfers** — copy and move run as background jobs in Rust with a real byte-level progress card
 (bottom left): file count, bytes, current name and a stop button that cancels mid-file. Name clashes
@@ -142,9 +151,19 @@ window), `Ctrl+Tab` / `Ctrl+PageUp` / `Ctrl+PageDown` cycle, middle-click closes
 its own folder, back/forward history and selection. The strip only appears once a second tab exists,
 so a single-pane window still looks like Finder. “Open in New Tab” is in the folder context menu.
 
-**Settings (⌘/Ctrl+,)** — a real preferences window with four panes: General (appearance, default
-view, icon size, single- vs double-click opening, hidden files), Sidebar (sections, width, pinned
-folders), Tags (colour list with counts), Advanced (runtime, where settings live, reset all).
+**Open With… / Open in Terminal** — “Open With…” lists the `.desktop` entries on this machine that
+claim the file's type (recommended first) and launches the chosen one through `gio launch`, so file
+names with spaces or quotes are safe. “Open in Terminal” finds whichever of gnome-terminal, konsole,
+alacritty, kitty, foot, urxvt… is installed and opens it in that folder. “Copy Path” and “New Folder
+with Selection” live in the background menu.
+
+**Settings (⌘/Ctrl+,)** — a real preferences window with five panes: General (appearance, default
+view, icon size, single- vs double-click opening, hidden files, keep folders on top), Sidebar
+(sections, width, pinned folders), Tags (colour list with counts), Shortcuts, Advanced (runtime,
+where settings live, reset all).
+
+**Session** — the open tabs and the active one are remembered, so relaunching lands where you left
+off (unless a folder was passed on the command line, which always wins).
 
 **Shell** — frameless window with traffic lights and a blur-backed toolbar, breadcrumbs, resizable and
 collapsible right sidebar, light/dark/system themes, toasts for every operation, permission errors
@@ -157,11 +176,15 @@ Both conventions work: macOS Finder's and GNOME Files (Nautilus)'s.
 | | |
 |---|---|
 | ⌘/Ctrl+C, X, V | copy, cut, paste (clipboard is shared between windows) |
-| ⌘/Ctrl+Z | undo the last file operation |
+| ⌘/Ctrl+Z · ⇧⌘Z | undo · redo the last file operation |
+| ↑ ↓ ← → · Home/End · PageUp/PageDown | move the selection (⇧ extends it) |
 | ⇧⌘R / Ctrl+Shift+R | rename several items at once |
 | ⌘/Ctrl+A | select all |
 | ⌘/Ctrl+N / ⇧⌘N | new window / new folder |
-| ⌘/Ctrl+F · ⌘/Ctrl+L | search · go to folder |
+| ⌘/Ctrl+F | search |
+| ⌘/Ctrl+L | show the path in place, selected: ⌘C copies it, typing replaces it, Return goes there |
+| ⇧⌘G | go to folder (dialog) |
+| Space (in Quick Look) · ←/→ | close · step through the folder |
 | ⌘/Ctrl+D · ⌘/Ctrl+I · Alt+Return | duplicate · Get Info · properties |
 | Ctrl+H | show / hide hidden files |
 | Ctrl+1 … Ctrl+4 | icon, list, column, gallery view |
