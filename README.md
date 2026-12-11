@@ -71,6 +71,13 @@ npm run app:build        # also leaves deb / rpm bundles in src-tauri/target/rel
 
 Once installed, launch **Finder** from your application launcher, or run `finder-linux`.
 
+> **Build it with `npx tauri build` (or `./scripts/install.sh`, or `npm run app:build`), not with a
+> bare `cargo build --release`.** The Tauri CLI enables the `tauri/custom-protocol` feature that
+> embeds the built frontend into the binary. Without it, an optimised binary is still compiled in
+> dev mode: it loads `http://localhost:5183` instead of the bundled `dist/`, so launching it
+> without the Vite dev server running shows a blank window reading “Could not connect to
+> localhost: Connection refused”.
+
 ### Browser preview (same UI, real filesystem)
 
 Useful when WebKitGTK is not installed or you just want quick iteration:
