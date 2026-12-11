@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useStore } from "../store";
+import { useFinder } from "../store";
 import { api } from "../lib/api";
 import { Icon } from "../lib/icons";
 import { EntryIcon } from "./EntryIcon";
@@ -7,11 +7,19 @@ import { formatDate, formatFullDate, formatSize } from "../lib/format";
 import type { InfoReport, PreviewPayload } from "../lib/types";
 
 export function QuickLook() {
-  const s = useStore();
+  const s = useFinder((st) => ({
+    entries: st.entries,
+    openEntry: st.openEntry,
+    quickLook: st.quickLook,
+    setQuickLook: st.setQuickLook,
+    stepQuickLook: st.stepQuickLook,
+  }));
   const index = s.quickLook;
   const entry = index !== null ? s.entries[index] : null;
   const [payload, setPayload] = useState<PreviewPayload | null>(null);
   const [info, setInfo] = useState<InfoReport | null>(null);
+  /** Artwork for videos and Office documents (listings only carry cached ones). */
+  const [thumb, setThumb] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -20,6 +28,14 @@ export function QuickLook() {
     setPayload(null);
     setInfo(null);
     setError(null);
+    setThumb(entry.thumb ?? null);
+    if (!entry.thumb) {
+      // Ask the backend to generate one; harmless (and quick) for other types.
+      api
+        .thumbnail(entry.path)
+        .then((t) => !cancelled && t && setThumb(t))
+        .catch(() => undefined);
+    }
     if (entry.is_dir) {
       api
         .info(entry.path)
@@ -96,7 +112,12 @@ export function QuickLook() {
           ) : kind === "pdf" ? (
             <iframe src={api.rawUrl(entry.path)} title={entry.name} />
           ) : kind === "video" ? (
-            <video src={api.rawUrl(entry.path)} controls autoPlay />
+            <video
+              src={api.rawUrl(entry.path)}
+              poster={thumb ? api.rawUrl(thumb) : undefined}
+              controls
+              autoPlay
+            />
           ) : kind === "audio" ? (
             <div className="ql-audio">
               <EntryIcon entry={entry} size={132} />
@@ -111,9 +132,15 @@ export function QuickLook() {
           ) : kind === "binary" ? (
             <>
               <div className="gallery-placeholder" style={{ paddingBottom: 0 }}>
-                <EntryIcon entry={entry} size={120} />
+                {thumb ? (
+                  <img className="ql-thumb" src={api.rawUrl(thumb)} alt={entry.name} />
+                ) : (
+                  <EntryIcon entry={entry} size={120} />
+                )}
                 <div>{entry.kind}</div>
-                <div style={{ fontSize: 11, opacity: 0.7 }}>No preview available · showing raw bytes</div>
+                <div style={{ fontSize: 11, opacity: 0.7 }}>
+                  {thumb ? "Preview of the first page" : "No preview available · showing raw bytes"}
+                </div>
               </div>
               <pre
                 className="ql-text"

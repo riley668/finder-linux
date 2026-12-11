@@ -263,6 +263,59 @@ fn is_phone_uri(uri: &str) -> bool {
     uri.starts_with("mtp://") || uri.starts_with("gphoto2://") || uri.starts_with("afc://")
 }
 
+/// File shares GVfs can mount on demand: SMB, SSH (sftp), FTP, WebDAV, NFS.
+fn is_network_uri(uri: &str) -> bool {
+    ["sftp://", "smb://", "ftp://", "ftps://", "dav://", "davs://", "nfs://"]
+        .iter()
+        .any(|p| uri.starts_with(p))
+}
+
+/// A sidebar label for a share: "Public on nas", or just the host.
+fn network_name(uri: &str) -> String {
+    let rest = uri.split_once("://").map(|(_, r)| r).unwrap_or(uri);
+    let rest = rest.trim_end_matches('/');
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    let share = path.rsplit('/').next().unwrap_or("");
+    if uri.starts_with("smb://") && !share.is_empty() {
+        format!("{} on {}", share, host)
+    } else if host.is_empty() {
+        uri.to_string()
+    } else {
+        host.to_string()
+    }
+}
+
+/// Turn what the user typed into a URI GVfs understands.
+///
+/// `smb://nas/share` stays as it is, `ssh://me@host` becomes `sftp://` (GVfs has
+/// no ssh backend), and a bare host defaults to SSH, the way Nautilus does.
+pub fn parse_server_address(input: &str) -> Result<String, String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err("Enter a server address, such as smb://nas/share or ssh://user@host.".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_whitespace()) {
+        return Err("A server address cannot contain spaces.".to_string());
+    }
+    match trimmed.split_once("://") {
+        Some((scheme, rest)) => {
+            let scheme = scheme.to_ascii_lowercase();
+            let scheme = if scheme == "ssh" { "sftp".to_string() } else { scheme };
+            const ALLOWED: [&str; 7] = ["smb", "sftp", "ftp", "ftps", "dav", "davs", "nfs"];
+            if !ALLOWED.contains(&scheme.as_str()) {
+                return Err(format!("“{}” is not a supported kind of server.", scheme));
+            }
+            if rest.trim_matches('/').is_empty() {
+                return Err("The server address is missing a host name.".to_string());
+            }
+            Ok(format!("{}://{}", scheme, rest))
+        }
+        // No scheme: Nautilus treats a bare host as an SSH connection.
+        None => Ok(format!("sftp://{}", trimmed)),
+    }
+}
+
 fn gvfs_local_path(uri: &str) -> Option<String> {
     // Ask gvfs for the real mount point; fall back to the user's gvfs dir.
     if let Ok(info) = run("gio", &["info", uri]) {
@@ -290,14 +343,15 @@ fn gvfs_local_path(uri: &str) -> Option<String> {
     best.map(|(_, p)| p)
 }
 
-/// Phones and cameras, straight from GVfs (slow: never call this on a hot path).
-fn phone_volumes() -> Vec<Volume> {
+/// Phones, cameras and network shares, straight from GVfs (slow: never call
+/// this on a hot path).
+fn gvfs_volumes() -> Vec<Volume> {
     let Ok(text) = run("gio", &["mount", "-li"]) else {
         return Vec::new();
     };
     let mut unique: Vec<GvfsEntry> = Vec::new();
     for entry in parse_gio_mounts(&text) {
-        if !is_phone_uri(&entry.uri) {
+        if !is_phone_uri(&entry.uri) && !is_network_uri(&entry.uri) {
             continue;
         }
         // The same URI is reported twice: once by the volume monitor with the
@@ -316,6 +370,7 @@ fn phone_volumes() -> Vec<Volume> {
 
     let mut out = Vec::new();
     for entry in unique {
+        let phone = is_phone_uri(&entry.uri);
         let path = if entry.mounted {
             gvfs_local_path(&entry.uri).unwrap_or_default()
         } else {
@@ -328,16 +383,16 @@ fn phone_volumes() -> Vec<Volume> {
         };
         out.push(Volume {
             id: entry.uri.clone(),
-            name: entry.name.clone(),
+            name: if phone { entry.name.clone() } else { network_name(&entry.uri) },
             path,
-            kind: "phone".to_string(),
+            kind: if phone { "phone" } else { "network" }.to_string(),
             total,
             free,
-            removable: true,
+            removable: phone,
             mounted: entry.mounted,
             device: Some(entry.uri),
-            fs_type: Some("mtp".to_string()),
-            transport: Some("usb".to_string()),
+            fs_type: Some(if phone { "mtp" } else { "gvfs" }.to_string()),
+            transport: if phone { Some("usb".to_string()) } else { None },
         });
     }
     out
@@ -362,7 +417,7 @@ pub fn phone_volumes_cached() -> Vec<Volume> {
             guard.refreshing = true;
         }
         std::thread::spawn(|| {
-            let fresh = phone_volumes();
+            let fresh = gvfs_volumes();
             let mut guard = PHONE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
             guard.items = fresh;
             guard.at = Some(Instant::now());
@@ -450,9 +505,9 @@ pub fn list() -> Vec<Volume> {
         }
     }
 
-    // Phones and cameras over MTP/PTP (cached; see `phone_volumes_cached`).
+    // Phones, cameras and GVfs network shares (cached; see `phone_volumes_cached`).
     for vol in phone_volumes_cached() {
-        if !out.iter().any(|v| v.path == vol.path && !vol.path.is_empty()) {
+        if !out.iter().any(|v| v.id == vol.id) {
             out.push(vol);
         }
     }
@@ -518,6 +573,23 @@ pub fn mount(target: &str) -> Result<String, String> {
     } else {
         Err(format!("“{}” is not a device or a mountable URI.", target))
     }
+}
+
+/// Connect to `address` (SMB, SSH, FTP, WebDAV or NFS) and return the folder it
+/// became available at. Mounts are remembered by GVfs, so they stay in the
+/// sidebar while they are connected.
+pub fn connect(address: &str) -> Result<String, String> {
+    let uri = parse_server_address(address)?;
+    // Already mounted: no need to ask GVfs (it would answer "already mounted").
+    if let Some(path) = gvfs_local_path(&uri) {
+        if Path::new(&path).is_dir() {
+            return Ok(path);
+        }
+    }
+    run("gio", &["mount", &uri])?;
+    invalidate_phone_cache();
+    gvfs_local_path(&uri)
+        .ok_or_else(|| "The server connected, but its folder could not be located.".to_string())
 }
 
 pub fn unmount(target: &str) -> Result<(), String> {
@@ -657,6 +729,24 @@ Mount(0): Pixel 8 -> mtp://Google_Pixel_8_1234/
             .collect();
         assert_eq!(phones.len(), 2);
         assert!(entries.iter().any(|e| e.mounted && e.uri == "mtp://Google_Pixel_8_1234/"));
+    }
+
+    #[test]
+    fn normalises_server_addresses() {
+        assert_eq!(parse_server_address("smb://nas/Public").unwrap(), "smb://nas/Public");
+        assert_eq!(parse_server_address("ssh://me@host").unwrap(), "sftp://me@host");
+        assert_eq!(parse_server_address(" me@host ").unwrap(), "sftp://me@host");
+        assert!(parse_server_address("").is_err());
+        assert!(parse_server_address("gopher://host").is_err());
+        assert!(parse_server_address("smb://").is_err());
+        assert!(parse_server_address("smb://nas/my share").is_err());
+    }
+
+    #[test]
+    fn network_names_read_well() {
+        assert_eq!(network_name("smb://nas/Public"), "Public on nas");
+        assert_eq!(network_name("sftp://me@host:2222/"), "host:2222");
+        assert_eq!(network_name("smb://nas/"), "nas");
     }
 
     #[test]

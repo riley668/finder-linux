@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useStore } from "../store";
+import { useFinder, useStore } from "../store";
 import { Icon } from "../lib/icons";
 import { api } from "../lib/api";
 import { TAG_COLORS } from "../lib/types";
@@ -47,7 +47,46 @@ export function MenuSeparator() {
 export function ContextMenu() {
   const ctx = useStore((s) => s.context);
   const setContext = useStore((s) => s.setContext);
-  const store = useStore();
+  const store = useFinder((st) => ({
+    addFavorite: st.addFavorite,
+    clipboard: st.clipboard,
+    confirmPurgeTrash: st.confirmPurgeTrash,
+    copyPath: st.copyPath,
+    copySelection: st.copySelection,
+    cwd: st.cwd,
+    duplicatePaths: st.duplicatePaths,
+    emptyTrashNow: st.emptyTrashNow,
+    entries: st.entries,
+    extractPaths: st.extractPaths,
+    extraFavorites: st.extraFavorites,
+    listing: st.listing,
+    navigate: st.navigate,
+    newFolderWithSelection: st.newFolderWithSelection,
+    newTab: st.newTab,
+    openBatchRename: st.openBatchRename,
+    openEntry: st.openEntry,
+    openInTerminal: st.openInTerminal,
+    openWithSheet: st.openWithSheet,
+    paste: st.paste,
+    refresh: st.refresh,
+    removeFavorite: st.removeFavorite,
+    restoreTrash: st.restoreTrash,
+    selectAll: st.selectAll,
+    selection: st.selection,
+    setDialog: st.setDialog,
+    setRenaming: st.setRenaming,
+    setSelection: st.setSelection,
+    setShowHidden: st.setShowHidden,
+    setSort: st.setSort,
+    showHidden: st.showHidden,
+    sortKey: st.sortKey,
+    tags: st.tags,
+    toggleTag: st.toggleTag,
+    trashEntries: st.trashEntries,
+    trashPaths: st.trashPaths,
+    trashSelection: st.trashSelection,
+    trashSummary: st.trashSummary,
+  }));
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: 0, top: 0 });
 
@@ -89,6 +128,12 @@ export function ContextMenu() {
   const entry = store.entries.find((e) => e.path === targetPath) ?? null;
   const tagsFor = (p: string) => store.tags[p] ?? [];
   const activeTags = tagsFor(targetPath ?? "");
+  // In the Trash the identifier is the entry's `.trashinfo` path, not a file.
+  const trashIds = !ctx.path
+    ? store.trashSelection
+    : store.trashSelection.includes(ctx.path)
+      ? store.trashSelection
+      : [ctx.path];
 
   const run = (fn: () => unknown) => () => {
     close();
@@ -312,6 +357,43 @@ export function ContextMenu() {
     </>
   );
 
+  const emptyTrashWithConfirm = () => {
+    store.setDialog({
+      kind: "confirm",
+      title: "Empty the Trash?",
+      message: "Items in the Trash will be deleted permanently. This cannot be undone.",
+      confirmLabel: "Empty Trash",
+      onConfirm: () => void store.emptyTrashNow(),
+    });
+  };
+
+  const trashMenu = () => (
+    <>
+      <MenuItem
+        label="Restore"
+        icon="undo"
+        disabled={!trashIds.length}
+        onClick={run(() => store.restoreTrash(trashIds))}
+      />
+      <MenuSeparator />
+      <MenuItem
+        label="Delete Immediately"
+        icon="trash"
+        danger
+        disabled={!trashIds.length}
+        onClick={run(() => store.confirmPurgeTrash(trashIds))}
+      />
+      <MenuSeparator />
+      <MenuItem
+        label="Empty the Trash"
+        icon="trash"
+        danger
+        disabled={!store.trashSummary.count}
+        onClick={run(emptyTrashWithConfirm)}
+      />
+    </>
+  );
+
   const sidebarMenu = () => {
     const item = ctx.sidebar;
     const path = item?.id ?? "";
@@ -360,7 +442,7 @@ export function ContextMenu() {
           </>
         )}
         <MenuSeparator />
-        <MenuItem label="Empty the Trash" icon="trash" onClick={run(() => void api.emptyTrash())} />
+        <MenuItem label="Empty the Trash" icon="trash" onClick={run(emptyTrashWithConfirm)} />
       </>
     );
   };
@@ -368,14 +450,22 @@ export function ContextMenu() {
   const title =
     ctx.target === "file"
       ? basename(targetPath ?? "")
-      : ctx.target === "sidebar"
-        ? basename(ctx.sidebar?.id ?? "")
-        : store.listing?.name ?? "Finder";
+      : ctx.target === "trash"
+        ? (store.trashEntries.find((e) => e.id === ctx.path)?.name ?? "Trash")
+        : ctx.target === "sidebar"
+          ? basename(ctx.sidebar?.id ?? "")
+          : store.listing?.name ?? "Finder";
 
   return createPortal(
     <div className="menu" ref={ref} style={{ left: pos.left, top: pos.top }} role="menu">
       <div className="menu-label">{title}</div>
-      {ctx.target === "file" ? fileMenu() : ctx.target === "sidebar" ? sidebarMenu() : backgroundMenu()}
+      {ctx.target === "file"
+        ? fileMenu()
+        : ctx.target === "trash"
+          ? trashMenu()
+          : ctx.target === "sidebar"
+            ? sidebarMenu()
+            : backgroundMenu()}
     </div>,
     document.body,
   );

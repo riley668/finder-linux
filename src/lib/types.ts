@@ -13,6 +13,8 @@ export interface Entry {
   hidden: boolean;
   ext: string;
   kind: string;
+  /** Cached artwork for videos and Office documents, if one exists. */
+  thumb?: string | null;
 }
 
 export interface DirListing {
@@ -78,6 +80,25 @@ export interface RecentFile {
   is_dir: boolean;
   kind: string;
   source: string;
+}
+
+/** One item in the freedesktop.org Trash (`finder_core::trashbin`). */
+export interface TrashEntry {
+  /** Stable identifier used to restore or delete it (the `.trashinfo` path). */
+  id: string;
+  name: string;
+  original_path: string;
+  original_parent: string;
+  /** Seconds since the Unix epoch when it was deleted (0 when unknown). */
+  deleted: number;
+  is_dir: boolean;
+  size: number;
+}
+
+/** Count and total file size of the Trash, for the sidebar badge. */
+export interface TrashSummary {
+  count: number;
+  size: number;
 }
 
 export interface Bootstrap {

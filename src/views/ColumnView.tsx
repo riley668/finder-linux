@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useStore } from "../store";
+import { useFinder } from "../store";
 import { api } from "../lib/api";
 import { Icon } from "../lib/icons";
 import { EntryIcon, RowIcon } from "../components/EntryIcon";
@@ -21,7 +21,22 @@ function chainOf(start: string, end: string): string[] {
 }
 
 export function ColumnView() {
-  const s = useStore();
+  const s = useFinder((st) => ({
+    cancelPendingOpen: st.cancelPendingOpen,
+    columnStart: st.columnStart,
+    cwd: st.cwd,
+    entries: st.entries,
+    navigate: st.navigate,
+    openEntry: st.openEntry,
+    scheduleOpen: st.scheduleOpen,
+    selection: st.selection,
+    setContext: st.setContext,
+    setQuickLook: st.setQuickLook,
+    setSelection: st.setSelection,
+    showHidden: st.showHidden,
+    singleClickOpen: st.singleClickOpen,
+    toggleSelection: st.toggleSelection,
+  }));
   const [cache, setCache] = useState<Record<string, Entry[]>>({});
   const inflight = useRef<Set<string>>(new Set());
 

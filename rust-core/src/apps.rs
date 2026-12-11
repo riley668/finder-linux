@@ -223,9 +223,13 @@ fn looks_text(path: &Path) -> bool {
 }
 
 fn spawn_first(bins: &[&str], target: &Path) -> bool {
+    use std::process::Stdio;
     bins.iter().any(|bin| {
         std::process::Command::new(bin)
             .arg(target)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .spawn()
             .is_ok()
     })

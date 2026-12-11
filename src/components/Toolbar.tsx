@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useStore } from "../store";
+import { useFinder, useStore } from "../store";
 import { api } from "../lib/api";
 import { Icon } from "../lib/icons";
 import { Popover, PopoverRow } from "./Popover";
@@ -9,6 +9,8 @@ import type { ViewMode } from "../lib/types";
 
 function Crumbs() {
   const cwd = useStore((s) => s.cwd);
+  const trashOpen = useStore((s) => s.trashOpen);
+  const closeTrash = useStore((s) => s.closeTrash);
   const navigate = useStore((s) => s.navigate);
   const setDialog = useStore((s) => s.setDialog);
   const editing = useStore((s) => s.pathEditing);
@@ -64,6 +66,17 @@ function Crumbs() {
             }
           }}
         />
+      </div>
+    );
+  }
+
+  // The Trash is not a folder on disk, so it gets a single honest crumb.
+  if (trashOpen) {
+    return (
+      <div className="crumbs">
+        <button className="crumb current" onClick={closeTrash} title="Back to the folder">
+          <Icon name="trash" size={12} /> Trash
+        </button>
       </div>
     );
   }
@@ -161,7 +174,49 @@ const VIEW_MODES: { id: ViewMode; icon: string; label: string }[] = [
 ];
 
 export function Toolbar() {
-  const s = useStore();
+  const s = useFinder((st) => ({
+    back: st.back,
+    boot: st.boot,
+    closeTrash: st.closeTrash,
+    cwd: st.cwd,
+    emptyTrashNow: st.emptyTrashNow,
+    foldersOnTop: st.foldersOnTop,
+    forward: st.forward,
+    groupBy: st.groupBy,
+    history: st.history,
+    historyIndex: st.historyIndex,
+    iconSize: st.iconSize,
+    listing: st.listing,
+    navigate: st.navigate,
+    newTab: st.newTab,
+    pathEditing: st.pathEditing,
+    query: st.query,
+    redo: st.redo,
+    redoLabel: st.redoLabel,
+    refresh: st.refresh,
+    runSearch: st.runSearch,
+    setDialog: st.setDialog,
+    setFoldersOnTop: st.setFoldersOnTop,
+    setGroup: st.setGroup,
+    setIconSize: st.setIconSize,
+    setPathEditing: st.setPathEditing,
+    setQuery: st.setQuery,
+    setSettingsOpen: st.setSettingsOpen,
+    setShowHidden: st.setShowHidden,
+    setSidebarCollapsed: st.setSidebarCollapsed,
+    setSort: st.setSort,
+    setTheme: st.setTheme,
+    setViewMode: st.setViewMode,
+    showHidden: st.showHidden,
+    sidebarCollapsed: st.sidebarCollapsed,
+    sortDir: st.sortDir,
+    sortKey: st.sortKey,
+    theme: st.theme,
+    trashOpen: st.trashOpen,
+    undo: st.undo,
+    undoLabel: st.undoLabel,
+    viewMode: st.viewMode,
+  }));
   const [sortAnchor, setSortAnchor] = useState<DOMRect | null>(null);
   const [menuAnchor, setMenuAnchor] = useState<DOMRect | null>(null);
   const [query, setQuery] = useState(s.query);
@@ -492,11 +547,7 @@ export function Toolbar() {
                 title: "Empty the Trash?",
                 message: "Items in the Trash will be deleted permanently. This cannot be undone.",
                 confirmLabel: "Empty Trash",
-                onConfirm: () => {
-                  void api
-                    .emptyTrash()
-                    .then((n) => s.toast(`Emptied ${n} item${n === 1 ? "" : "s"}`, "success"));
-                },
+                onConfirm: () => void s.emptyTrashNow(),
               });
             }}
           />

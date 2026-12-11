@@ -9,10 +9,11 @@
 use finder_core::{
     actions, apps, archive, clipboard, listing,
     model::{DirListing, Entry, InfoReport, RecentFile, Volume},
-    preview, rename, store, transfer, undo, volumes,
+    preview, rename, store, thumbs, transfer, trashbin, undo, volumes,
 };
 use serde_json::Value;
 use std::sync::OnceLock;
+use tauri::Manager;
 use std::time::Instant;
 
 /// Start-up timing, written to stderr only when `FINDER_TIMING=1` is set.
@@ -128,6 +129,32 @@ fn duplicate_entry(path: String) -> Result<String, String> {
 #[tauri::command]
 fn empty_trash_cmd() -> Result<usize, String> {
     actions::empty_trash()
+}
+
+/* ------------------------------------------------------------------ Trash */
+
+/// Every item currently in the freedesktop.org Trash, newest first.
+#[tauri::command]
+fn trash_list() -> Result<Vec<trashbin::TrashEntry>, String> {
+    trashbin::list()
+}
+
+/// Count and total size of the Trash, for the sidebar badge.
+#[tauri::command]
+fn trash_summary() -> Result<trashbin::TrashSummary, String> {
+    trashbin::summary()
+}
+
+/// Put items back where they came from.
+#[tauri::command]
+fn trash_restore(ids: Vec<String>) -> Result<usize, String> {
+    trashbin::restore(&ids)
+}
+
+/// Delete the given items from the Trash for good.
+#[tauri::command]
+fn trash_purge(ids: Vec<String>) -> Result<usize, String> {
+    trashbin::purge(&ids)
 }
 
 #[tauri::command]
@@ -264,11 +291,45 @@ fn open_terminal_cmd(path: String) -> Result<(), String> {
     apps::open_terminal(&path)
 }
 
-/// Put the selected paths on the desktop clipboard, so a paste elsewhere (a
-/// terminal, an editor) gives the path itself.
+/// Put the selected paths on the desktop clipboard. By default this publishes
+/// the GNOME file formats (plus plain text) so other file managers can paste the
+/// files; `as_text` copies only the paths.
 #[tauri::command]
-fn copy_paths_cmd(paths: Vec<String>) -> Result<(), String> {
-    clipboard::copy_paths(&paths)
+fn copy_paths_cmd(
+    paths: Vec<String>,
+    cut: Option<bool>,
+    as_text: Option<bool>,
+) -> Result<(), String> {
+    if as_text.unwrap_or(false) {
+        clipboard::set_text(&clipboard::text_for(&paths))
+    } else {
+        clipboard::copy_files(&paths, cut.unwrap_or(false))
+    }
+}
+
+/// Connect to an SMB/SSH/FTP/WebDAV server and return its folder.
+#[tauri::command]
+fn connect_server_cmd(address: String) -> Result<String, String> {
+    volumes::connect(&address)
+}
+
+/// Cached artwork for a video or Office document, generating it if needed.
+#[tauri::command]
+fn thumbnail_cmd(path: String) -> Result<Option<String>, String> {
+    thumbs::ensure(&path)
+}
+
+/// Show the main window once the frontend has rendered its first real frame.
+/// The window starts hidden so the desktop never shows through it while the
+/// webview loads (see `tauri.conf.json` and the fallback in `setup`).
+#[tauri::command]
+fn reveal_window(app: tauri::AppHandle) -> Result<(), String> {
+    let win = app
+        .get_webview_window("main")
+        .ok_or_else(|| "The main window is gone.".to_string())?;
+    win.show().map_err(|e| e.to_string())?;
+    mark("window shown: frontend ready");
+    Ok(())
 }
 
 /// Open a file with the app that suits it (imv, mpv/Showtime, nvim, or the
@@ -291,6 +352,22 @@ fn main() {
     tauri::Builder::default()
         .setup(|app| {
             mark("setup: window object exists");
+            // The window is created hidden (tauri.conf.json): a transparent
+            // window that is already on screen shows the desktop through it
+            // until WebKit swaps in its first frame (measured: ~0.5 s). The UI
+            // calls `reveal_window` once startup has rendered. This thread is
+            // the safety net, so a broken frontend cannot leave the app hidden.
+            {
+                let fallback = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    if let Some(win) = fallback.get_webview_window("main") {
+                        if win.show().is_ok() {
+                            mark("window shown: fallback");
+                        }
+                    }
+                });
+            }
             // Hotplug watcher: poll the volume table and tell the UI when it
             // changes, so a plugged-in stick or phone shows up immediately.
             let handle = app.handle().clone();
@@ -337,9 +414,16 @@ fn main() {
             delete_entries,
             duplicate_entry,
             empty_trash_cmd,
+            trash_list,
+            trash_summary,
+            trash_restore,
+            trash_purge,
             eject_cmd,
             mount_volume_cmd,
             unmount_volume_cmd,
+            connect_server_cmd,
+            thumbnail_cmd,
+            reveal_window,
             open_entry,
             open_default_cmd,
             apps_for_cmd,

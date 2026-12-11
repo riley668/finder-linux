@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useStore } from "../store";
+import { useFinder } from "../store";
 import { api } from "../lib/api";
 import { EntryIcon } from "./EntryIcon";
 import { TAG_COLORS } from "../lib/types";
@@ -34,7 +34,7 @@ function useEscape(onClose: () => void) {
 }
 
 export function Dialogs() {
-  const s = useStore();
+  const s = useFinder((st) => ({ dialog: st.dialog, setDialog: st.setDialog }));
   const dialog = s.dialog;
   if (!dialog) return null;
   const close = () => s.setDialog(null);
@@ -59,6 +59,8 @@ export function Dialogs() {
         <CompressSheet onClose={close} />
       ) : dialog.kind === "openWith" ? (
         <OpenWithSheet path={dialog.path ?? ""} onClose={close} />
+      ) : dialog.kind === "connectServer" ? (
+        <ConnectServerSheet onClose={close} />
       ) : (
         <ErrorSheet onClose={close} />
       )}
@@ -68,7 +70,7 @@ export function Dialogs() {
 }
 
 function NewFolderSheet({ onClose }: { onClose: () => void }) {
-  const s = useStore();
+  const s = useFinder((st) => ({ newFolder: st.newFolder, listing: st.listing }));
   const [name, setName] = useState("untitled folder");
   const ref = useAutoFocus<HTMLInputElement>();
   useEscape(onClose);
@@ -102,7 +104,7 @@ function NewFolderSheet({ onClose }: { onClose: () => void }) {
 }
 
 function GotoSheet({ onClose }: { onClose: () => void }) {
-  const s = useStore();
+  const s = useFinder((st) => ({ cwd: st.cwd, navigate: st.navigate }));
   const [value, setValue] = useState(s.cwd);
   const ref = useAutoFocus<HTMLInputElement>();
   useEscape(onClose);
@@ -137,8 +139,58 @@ function GotoSheet({ onClose }: { onClose: () => void }) {
   );
 }
 
+function ConnectServerSheet({ onClose }: { onClose: () => void }) {
+  const s = useFinder((st) => ({ connectServer: st.connectServer }));
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const ref = useAutoFocus<HTMLInputElement>();
+  useEscape(onClose);
+  const submit = async () => {
+    const address = value.trim();
+    if (!address || busy) return;
+    setBusy(true);
+    await s.connectServer(address);
+    setBusy(false);
+    onClose();
+  };
+  return (
+    <div className="sheet wide" onMouseDown={(e) => e.stopPropagation()}>
+      <h2>Connect to Server</h2>
+      <p>
+        Enter the address of a file server. SMB shares look like “smb://nas/Public”; SSH
+        servers like “ssh://user@host” (a bare host name means SSH).
+      </p>
+      <input
+        ref={ref}
+        type="text"
+        value={value}
+        spellCheck={false}
+        placeholder="smb://server/share or ssh://user@host"
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") void submit();
+        }}
+        style={{ fontFamily: "var(--font-mono)", fontSize: 12 }}
+      />
+      <div className="sheet-actions">
+        <button className="btn" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="btn primary" disabled={busy || !value.trim()} onClick={() => void submit()}>
+          {busy ? "Connecting…" : "Connect"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function RenameSheet({ onClose }: { onClose: () => void }) {
-  const s = useStore();
+  const s = useFinder((st) => ({
+    dialog: st.dialog,
+    selection: st.selection,
+    entries: st.entries,
+    doRename: st.doRename,
+  }));
   const path = s.dialog?.path ?? s.selection[0] ?? "";
   const entry = s.entries.find((e) => e.path === path);
   const [value, setValue] = useState(entry?.name ?? basename(path));
@@ -174,7 +226,7 @@ function RenameSheet({ onClose }: { onClose: () => void }) {
 }
 
 function ConfirmSheet({ onClose }: { onClose: () => void }) {
-  const s = useStore();
+  const s = useFinder((st) => ({ dialog: st.dialog }));
   const dialog = s.dialog!;
   useEscape(onClose);
   return (
@@ -201,7 +253,7 @@ function ConfirmSheet({ onClose }: { onClose: () => void }) {
 
 /** "An item named X already exists" — keep both, replace, or skip. */
 function ConflictSheet({ onClose }: { onClose: () => void }) {
-  const s = useStore();
+  const s = useFinder((st) => ({ dialog: st.dialog, resolveTransfer: st.resolveTransfer }));
   const dialog = s.dialog!;
   useEscape(onClose);
   const answer = (mode: "rename" | "replace" | "skip") => {
@@ -249,7 +301,10 @@ const EMPTY_RULE: RenameRule = {
 
 /** Batch rename with a live, Rust-computed preview. */
 function BatchRenameSheet({ onClose }: { onClose: () => void }) {
-  const s = useStore();
+  const s = useFinder((st) => ({
+    dialog: st.dialog,
+    applyBatchRename: st.applyBatchRename,
+  }));
   const paths = s.dialog?.paths ?? [];
   const [mode, setMode] = useState<"pattern" | "replace">("pattern");
   const [rule, setRule] = useState<RenameRule>({
@@ -397,7 +452,7 @@ function BatchRenameSheet({ onClose }: { onClose: () => void }) {
 
 /** "Open With…" — every application that claims this file's type. */
 function OpenWithSheet({ path, onClose }: { path: string; onClose: () => void }) {
-  const s = useStore();
+  const s = useFinder((st) => ({ refresh: st.refresh, toast: st.toast }));
   const [apps, setApps] = useState<AppEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEscape(onClose);
@@ -454,7 +509,11 @@ function OpenWithSheet({ path, onClose }: { path: string; onClose: () => void })
 
 /** "Compress “docs”" — choose a name and a format. */
 function CompressSheet({ onClose }: { onClose: () => void }) {
-  const s = useStore();
+  const s = useFinder((st) => ({
+    dialog: st.dialog,
+    compressPaths: st.compressPaths,
+    cwd: st.cwd,
+  }));
   const paths = s.dialog?.paths ?? [];
   const first = paths[0] ?? "";
   const suggested = basename(first).replace(/\.[^.]+$/, "") || "Archive";
@@ -506,7 +565,7 @@ function CompressSheet({ onClose }: { onClose: () => void }) {
 }
 
 function ErrorSheet({ onClose }: { onClose: () => void }) {
-  const s = useStore();
+  const s = useFinder((st) => ({ dialog: st.dialog }));
   const dialog = s.dialog!;
   useEscape(onClose);
   return (
@@ -523,7 +582,11 @@ function ErrorSheet({ onClose }: { onClose: () => void }) {
 }
 
 function InfoSheet({ paths, onClose }: { paths: string[]; onClose: () => void }) {
-  const s = useStore();
+  const s = useFinder((st) => ({
+    tags: st.tags,
+    toggleTag: st.toggleTag,
+    navigate: st.navigate,
+  }));
   const path = paths[0];
   const [info, setInfo] = useState<InfoReport | null>(null);
   const [error, setError] = useState<string | null>(null);

@@ -22,6 +22,9 @@ pub struct Entry {
     pub ext: String,
     /// Human readable kind, e.g. "PNG image" or "Folder".
     pub kind: String,
+    /// Cached artwork path for videos and Office documents (see `thumbs`).
+    #[serde(default)]
+    pub thumb: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

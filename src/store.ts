@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { api, runtime } from "./lib/api";
 import type {
   Bootstrap,
@@ -9,6 +10,8 @@ import type {
   JobStatus,
   RenameRule,
   SortKey,
+  TrashEntry,
+  TrashSummary,
   ViewMode,
   Volume,
 } from "./lib/types";
@@ -25,7 +28,8 @@ export interface DialogState {
     | "conflict"
     | "batchRename"
     | "compress"
-    | "openWith";
+    | "openWith"
+    | "connectServer";
   title?: string;
   message?: string;
   path?: string;
@@ -40,7 +44,7 @@ export interface DialogState {
 export interface ContextState {
   x: number;
   y: number;
-  target: "file" | "background" | "sidebar";
+  target: "file" | "background" | "sidebar" | "trash";
   path?: string;
   sidebar?: { type: string; id: string };
 }
@@ -183,7 +187,7 @@ function loadPrefs(): Prefs {
   }
 }
 
-interface FinderStore extends Prefs {
+export interface FinderStore extends Prefs {
   boot: Bootstrap | null;
   tabs: TabState[];
   activeTabId: string;
@@ -215,6 +219,17 @@ interface FinderStore extends Prefs {
   settingsOpen: boolean;
   /** The breadcrumbs are replaced by an editable path field (Ctrl+L). */
   pathEditing: boolean;
+
+  /* ------------------------------------------------------------- Trash */
+  /** The browser is showing the Trash instead of a folder. */
+  trashOpen: boolean;
+  trashEntries: TrashEntry[];
+  trashSummary: TrashSummary;
+  /** Ids (not paths) of the selected Trash items. */
+  trashSelection: string[];
+  trashAnchor: string | null;
+  trashLoading: boolean;
+  trashError: string | null;
 
   init: () => Promise<void>;
   navigate: (path: string, opts?: { push?: boolean; columnReset?: boolean }) => Promise<void>;
@@ -295,6 +310,8 @@ interface FinderStore extends Prefs {
   /** Create a folder and move the selection into it. */
   newFolderWithSelection: (paths: string[]) => Promise<void>;
   openWithSheet: (path: string) => void;
+  /** Mount an SMB/SSH/… address and open it. */
+  connectServer: (address: string) => Promise<void>;
   openInTerminal: (path: string) => Promise<void>;
   toggleTag: (path: string, tag: string) => Promise<void>;
   addFavorite: (path: string) => void;
@@ -302,6 +319,20 @@ interface FinderStore extends Prefs {
   checkConflicts: (paths: string[], dest: string) => Entry[];
   visibleEntries: () => Entry[];
   openEntry: (entry: Entry) => Promise<void>;
+
+  /* ------------------------------------------------------------- Trash */
+  openTrash: () => Promise<void>;
+  closeTrash: () => void;
+  loadTrash: () => Promise<void>;
+  refreshTrashSummary: () => Promise<void>;
+  setTrashSelection: (ids: string[], anchor?: string | null) => void;
+  toggleTrashSelection: (id: string, additive: boolean, range?: boolean) => void;
+  selectAllTrash: () => void;
+  restoreTrash: (ids: string[]) => Promise<void>;
+  /** Ask before deleting Trash items for good. */
+  confirmPurgeTrash: (ids: string[]) => void;
+  purgeTrash: (ids: string[]) => Promise<void>;
+  emptyTrashNow: () => Promise<void>;
 }
 
 let toastId = 1;
@@ -311,6 +342,17 @@ const jobDest = new Map<string, string>();
 const mountAttempted = new Set<string>();
 /** Pending single-click open, cancelled when another click arrives first. */
 let pendingOpen: number | null = null;
+
+/**
+ * Subscribe to just the fields a component uses.
+ *
+ * `useStore()` with no selector re-renders on every store change (a toast, a
+ * hovered job, another tab's listing). This picks the named fields and compares
+ * them shallowly, so a component only re-renders when its own data changes.
+ */
+export function useFinder<T extends object>(pick: (s: FinderStore) => T): T {
+  return useStore(useShallow(pick));
+}
 
 export const useStore = create<FinderStore>((set, get) => {
   const savePrefs = () => {
@@ -421,6 +463,13 @@ export const useStore = create<FinderStore>((set, get) => {
     tagFilter: null,
     settingsOpen: false,
     pathEditing: false,
+    trashOpen: false,
+    trashEntries: [],
+    trashSummary: { count: 0, size: 0 },
+    trashSelection: [],
+    trashAnchor: null,
+    trashLoading: false,
+    trashError: null,
     jobs: [],
     pendingTransfer: null,
     undoLabel: null,
@@ -453,6 +502,7 @@ export const useStore = create<FinderStore>((set, get) => {
         });
         await get().navigate(first.cwd, { push: true, columnReset: true });
         void get().refreshUndo();
+        void get().refreshTrashSummary();
         // Keep the Locations list live: native events in Tauri, polling in a tab.
         if (runtime === "tauri") {
           const { listen } = await import("@tauri-apps/api/event");
@@ -493,7 +543,15 @@ export const useStore = create<FinderStore>((set, get) => {
 
     navigate: async (path, opts) => {
       const s = get();
-      set({ loading: true, error: null, query: "", searchResults: null, renaming: null });
+      set({
+        loading: true,
+        error: null,
+        query: "",
+        searchResults: null,
+        renaming: null,
+        trashOpen: false,
+        trashSelection: [],
+      });
       try {
         const listing = await api.list(path);
         const history = [...s.history];
@@ -878,7 +936,7 @@ export const useStore = create<FinderStore>((set, get) => {
       // Also publish the paths on the desktop clipboard, the way Nautilus does,
       // so ⌘C followed by a paste in a terminal gives the path itself.
       api
-        .copyPaths(selection)
+        .copyPaths(selection, { cut })
         .then(() => get().toast(label))
         .catch(() =>
           get().toast(
@@ -1096,6 +1154,7 @@ export const useStore = create<FinderStore>((set, get) => {
         set({ selection: [] });
         await get().refresh();
         await get().refreshUndo();
+        void get().refreshTrashSummary();
         get().toast(`Moved ${paths.length} item${paths.length > 1 ? "s" : ""} to the Trash`, "success");
       } catch (e) {
         get().toast((e as Error).message, "error");
@@ -1130,7 +1189,7 @@ export const useStore = create<FinderStore>((set, get) => {
     copyPath: async (paths) => {
       if (!paths.length) return;
       try {
-        await api.copyPaths(paths);
+        await api.copyPaths(paths, { asText: true });
         get().toast(
           paths.length === 1 ? `Copied the path of “${basename(paths[0])}”` : `Copied ${paths.length} paths`,
           "success",
@@ -1156,6 +1215,19 @@ export const useStore = create<FinderStore>((set, get) => {
     },
 
     openWithSheet: (path) => set({ dialog: { kind: "openWith", path } }),
+
+    connectServer: async (address) => {
+      const target = address.trim();
+      if (!target) return;
+      try {
+        const path = await api.connectServer(target);
+        await get().refreshVolumes();
+        get().toast(`Connected to “${target}”`, "success");
+        if (path) await get().navigate(path, { columnReset: true });
+      } catch (e) {
+        get().toast(errorText(e), "error");
+      }
+    },
 
     openInTerminal: async (path) => {
       try {
@@ -1210,6 +1282,137 @@ export const useStore = create<FinderStore>((set, get) => {
     },
 
     visibleEntries: () => get().entries,
+
+    /* ----------------------------------------------------------- Trash */
+
+    openTrash: async () => {
+      // The Trash replaces the folder pane, so drop anything folder-specific
+      // that could leak into it (search results, Quick Look, tag filters).
+      set({
+        trashOpen: true,
+        trashSelection: [],
+        trashAnchor: null,
+        quickLook: null,
+        searchResults: null,
+        query: "",
+        tagFilter: null,
+        context: null,
+      });
+      await get().loadTrash();
+    },
+
+    closeTrash: () => set({ trashOpen: false, trashSelection: [], trashAnchor: null, context: null }),
+
+    loadTrash: async () => {
+      set({ trashLoading: true, trashError: null });
+      try {
+        const entries = await api.trashList();
+        const size = entries.reduce((n, e) => n + (e.is_dir ? 0 : e.size), 0);
+        const alive = new Set(entries.map((e) => e.id));
+        set({
+          trashEntries: entries,
+          trashSummary: { count: entries.length, size },
+          trashLoading: false,
+          trashSelection: get().trashSelection.filter((id) => alive.has(id)),
+        });
+      } catch (e) {
+        set({ trashLoading: false, trashError: errorText(e), trashEntries: [] });
+      }
+    },
+
+    refreshTrashSummary: async () => {
+      try {
+        set({ trashSummary: await api.trashSummary() });
+      } catch {
+        // A Trash we cannot read simply has no badge; browsing reports the why.
+      }
+    },
+
+    setTrashSelection: (ids, anchor) => set({ trashSelection: ids, trashAnchor: anchor ?? null }),
+
+    toggleTrashSelection: (id, additive, range) => {
+      const s = get();
+      const entries = s.trashEntries;
+      if (range && s.trashAnchor) {
+        const from = entries.findIndex((e) => e.id === s.trashAnchor);
+        const to = entries.findIndex((e) => e.id === id);
+        if (from >= 0 && to >= 0) {
+          const [a, b] = from < to ? [from, to] : [to, from];
+          const ids = entries.slice(a, b + 1).map((e) => e.id);
+          set({ trashSelection: additive ? Array.from(new Set([...s.trashSelection, ...ids])) : ids });
+          return;
+        }
+      }
+      if (additive) {
+        const has = s.trashSelection.includes(id);
+        set({
+          trashSelection: has ? s.trashSelection.filter((x) => x !== id) : [...s.trashSelection, id],
+          trashAnchor: id,
+        });
+      } else {
+        set({ trashSelection: [id], trashAnchor: id });
+      }
+    },
+
+    selectAllTrash: () =>
+      set({ trashSelection: get().trashEntries.map((e) => e.id) }),
+
+    restoreTrash: async (ids) => {
+      if (!ids.length) return;
+      try {
+        const n = await api.trashRestore(ids);
+        set({ trashSelection: [], trashAnchor: null });
+        get().toast(`Restored ${n} item${n === 1 ? "" : "s"} from the Trash`, "success");
+        await get().loadTrash();
+        await get().refresh();
+        await get().refreshUndo();
+      } catch (e) {
+        get().toast(errorText(e), "error");
+      }
+    },
+
+    confirmPurgeTrash: (ids) => {
+      if (!ids.length) return;
+      const name = get().trashEntries.find((e) => e.id === ids[0])?.name;
+      set({
+        dialog: {
+          kind: "confirm",
+          title:
+            ids.length === 1 ? `Delete “${name ?? "this item"}” permanently?` : `Delete ${ids.length} items permanently?`,
+          message: "These items will be removed from the Trash. This cannot be undone.",
+          confirmLabel: "Delete Immediately",
+          onConfirm: () => void get().purgeTrash(ids),
+        },
+      });
+    },
+
+    purgeTrash: async (ids) => {
+      if (!ids.length) return;
+      try {
+        const n = await api.trashPurge(ids);
+        set({ trashSelection: [], trashAnchor: null });
+        get().toast(`Deleted ${n} item${n === 1 ? "" : "s"} permanently`, "success");
+        await get().loadTrash();
+        await get().refresh();
+        await get().refreshUndo();
+      } catch (e) {
+        get().toast(errorText(e), "error");
+      }
+    },
+
+    emptyTrashNow: async () => {
+      try {
+        const n = await api.emptyTrash();
+        set({ trashSelection: [], trashAnchor: null });
+        get().toast(
+          n ? `Emptied the Trash — ${n} item${n === 1 ? "" : "s"} deleted` : "The Trash is already empty",
+          "success",
+        );
+        await get().loadTrash();
+      } catch (e) {
+        get().toast(errorText(e), "error");
+      }
+    },
 
     openEntry: async (entry) => {
       if (entry.is_dir) {

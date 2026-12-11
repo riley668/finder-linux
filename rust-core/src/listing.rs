@@ -102,6 +102,7 @@ pub fn entry_of(path: &Path) -> Entry {
         mode,
         readonly,
         kind: kind_label(&ext, is_dir),
+        thumb: if is_dir { None } else { crate::thumbs::thumb_for(path, &ext) },
         ext,
     }
 }

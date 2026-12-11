@@ -30,6 +30,28 @@ export function EntryIcon({
     return <FolderGlyph size={size} />;
   }
 
+  // Video and Office artwork, when a thumbnailer has already made one.
+  if (thumbs && entry.thumb && !broken) {
+    return (
+      <img
+        className="thumb"
+        src={api.rawUrl(entry.thumb)}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+        style={{
+          width: size,
+          height: size * 0.86,
+          objectFit: "cover",
+          borderRadius: Math.max(2, size * 0.045),
+          background: "var(--bg-input)",
+        }}
+        onError={() => setBroken(true)}
+      />
+    );
+  }
+
   if (thumbs && isImage(entry) && !broken && entry.size > 0) {
     return (
       <img
@@ -61,6 +83,18 @@ export function EntryIcon({
 /** 16px inline icon for list rows and menus. */
 export function RowIcon({ entry }: { entry: Entry }) {
   if (entry.is_dir) return <FolderGlyph size={16} />;
+  if (entry.thumb) {
+    return (
+      <img
+        className="thumb"
+        src={api.rawUrl(entry.thumb)}
+        alt=""
+        loading="lazy"
+        style={{ width: 16, height: 16, objectFit: "cover", borderRadius: 2.5 }}
+        draggable={false}
+      />
+    );
+  }
   if (isImage(entry)) {
     return (
       <img

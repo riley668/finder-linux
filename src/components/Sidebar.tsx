@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useStore } from "../store";
+import { useFinder, useStore } from "../store";
 import { api } from "../lib/api";
 import { Icon } from "../lib/icons";
 import { TAG_COLORS } from "../lib/types";
@@ -105,7 +105,32 @@ function Row({
 }
 
 export function Sidebar() {
-  const s = useStore();
+  const s = useFinder((st) => ({
+    boot: st.boot,
+    cwd: st.cwd,
+    entries: st.entries,
+    extraFavorites: st.extraFavorites,
+    moveTo: st.moveTo,
+    navigate: st.navigate,
+    openTrash: st.openTrash,
+    recent: st.recent,
+    refreshVolumes: st.refreshVolumes,
+    removeFavorite: st.removeFavorite,
+    sectionOpen: st.sectionOpen,
+    setContext: st.setContext,
+    setDialog: st.setDialog,
+    setSelection: st.setSelection,
+    setTagFilter: st.setTagFilter,
+    sidebarCollapsed: st.sidebarCollapsed,
+    sidebarWidth: st.sidebarWidth,
+    tagFilter: st.tagFilter,
+    tags: st.tags,
+    toast: st.toast,
+    toggleSection: st.toggleSection,
+    trashOpen: st.trashOpen,
+    trashSummary: st.trashSummary,
+    volumes: st.volumes,
+  }));
   const favorites = useMemo(() => {
     const list: { label: string; path: string; icon: string; tint?: string }[] = [];
     for (const f of FAVORITES) {
@@ -177,6 +202,18 @@ export function Sidebar() {
             {s.volumes.length === 0 ? (
               <div className="sidebar-empty">No mounted volumes.</div>
             ) : null}
+            <div
+              className="side-row side-connect-row"
+              title="Connect to Server…"
+              onClick={() => s.setDialog({ kind: "connectServer" })}
+            >
+              <span className="side-icon tinted-gray">
+                <Icon name="plug" size={14} />
+              </span>
+              <span className="side-label" style={{ color: "var(--text-2)" }}>
+                Connect to Server…
+              </span>
+            </div>
           </div>
         ) : (
           <SectionHead id="locations" label="Locations" />
@@ -245,6 +282,20 @@ export function Sidebar() {
         ) : (
           <SectionHead id="recent" label="Recent" />
         )}
+
+        <div className="side-group">
+          <div
+            className={`side-row${s.trashOpen ? " active" : ""}`}
+            onClick={() => void s.openTrash()}
+            title="Trash"
+          >
+            <span className="side-icon tinted-gray">
+              <Icon name="trash" size={15} />
+            </span>
+            <span className="side-label">Trash</span>
+            {s.trashSummary.count ? <span className="side-count">{s.trashSummary.count}</span> : null}
+          </div>
+        </div>
       </div>
 
       <div className="side-footer">

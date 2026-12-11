@@ -15,6 +15,7 @@ use finder_core::model::mime_for;
 use finder_core::preview;
 use finder_core::store;
 use finder_core::transfer;
+use finder_core::trashbin;
 use finder_core::volumes;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -311,6 +312,22 @@ fn route(req: &Request) -> Reply {
             Ok(n) => ok(json!(n)),
             Err(e) => err(e),
         },
+        ("GET", "/api/trash/list") => match trashbin::list() {
+            Ok(items) => ok(json!(items)),
+            Err(e) => err(e),
+        },
+        ("GET", "/api/trash/summary") => match trashbin::summary() {
+            Ok(s) => ok(json!(s)),
+            Err(e) => err(e),
+        },
+        ("POST", "/api/trash/restore") => match trashbin::restore(&req.paths_body()) {
+            Ok(n) => ok(json!(n)),
+            Err(e) => err(e),
+        },
+        ("POST", "/api/trash/purge") => match trashbin::purge(&req.paths_body()) {
+            Ok(n) => ok(json!(n)),
+            Err(e) => err(e),
+        },
         ("GET", "/api/tags") => ok(json!(store::all_tags())),
         ("GET", "/api/recent") => ok(json!(store::recent_files(24))),
         ("GET", "/api/volumes") => ok(json!(volumes::volumes())),
@@ -449,11 +466,30 @@ fn route(req: &Request) -> Reply {
         }
         ("GET", "/api/apps") => ok(json!(finder_core::apps::applications_for(&get))),
         ("POST", "/api/clipboard") => {
-            match finder_core::clipboard::copy_paths(&req.paths_body()) {
+            let body = req.json_body();
+            let as_text = body.get("as_text").and_then(|v| v.as_bool()).unwrap_or(false);
+            let cut = body.get("cut").and_then(|v| v.as_bool()).unwrap_or(false);
+            let paths = req.paths_body();
+            let result = if as_text {
+                finder_core::clipboard::set_text(&finder_core::clipboard::text_for(&paths))
+            } else {
+                finder_core::clipboard::copy_files(&paths, cut)
+            };
+            match result {
                 Ok(_) => ok(json!(true)),
                 Err(e) => err(e),
             }
         }
+        ("POST", "/api/connect-server") => {
+            match finder_core::volumes::connect(&req.str_body("address")) {
+                Ok(path) => ok(json!(path)),
+                Err(e) => err(e),
+            }
+        }
+        ("GET", "/api/thumbnail") => match finder_core::thumbs::ensure(&get) {
+            Ok(path) => ok(json!(path)),
+            Err(e) => err(e),
+        },
         ("POST", "/api/open-with") => {
             match finder_core::apps::open_with(&req.str_body("path"), &req.str_body("app")) {
                 Ok(_) => ok(json!(true)),

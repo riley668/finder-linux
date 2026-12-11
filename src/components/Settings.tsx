@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { DEFAULT_PREFS, useStore } from "../store";
+import { DEFAULT_PREFS, useFinder } from "../store";
 import { Icon } from "../lib/icons";
 import { TAG_COLORS } from "../lib/types";
 import { formatSize } from "../lib/format";
@@ -85,7 +85,37 @@ function Switch({
 }
 
 export function Settings() {
-  const s = useStore();
+  const s = useFinder((st) => ({
+    autoMount: st.autoMount,
+    boot: st.boot,
+    extraFavorites: st.extraFavorites,
+    foldersOnTop: st.foldersOnTop,
+    iconSize: st.iconSize,
+    navigate: st.navigate,
+    removeFavorite: st.removeFavorite,
+    resetSettings: st.resetSettings,
+    sectionOpen: st.sectionOpen,
+    setAutoMount: st.setAutoMount,
+    setDialog: st.setDialog,
+    setFoldersOnTop: st.setFoldersOnTop,
+    setIconSize: st.setIconSize,
+    setSettingsOpen: st.setSettingsOpen,
+    setShowHidden: st.setShowHidden,
+    setSidebarWidth: st.setSidebarWidth,
+    setSingleClickOpen: st.setSingleClickOpen,
+    setTheme: st.setTheme,
+    settingsOpen: st.settingsOpen,
+    setViewMode: st.setViewMode,
+    showHidden: st.showHidden,
+    sidebarWidth: st.sidebarWidth,
+    singleClickOpen: st.singleClickOpen,
+    tags: st.tags,
+    theme: st.theme,
+    toast: st.toast,
+    toggleSection: st.toggleSection,
+    viewMode: st.viewMode,
+    volumes: st.volumes,
+  }));
   const [tab, setTab] = useState<Tab>("general");
 
   // Only listen while the window is open. A capture-phase listener that

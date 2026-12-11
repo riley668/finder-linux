@@ -1,19 +1,40 @@
 import { useEffect, useRef } from "react";
-import { useStore } from "../store";
+import { useFinder } from "../store";
 import { IconView } from "../views/IconView";
 import { ListView } from "../views/ListView";
 import { ColumnView } from "../views/ColumnView";
 import { GalleryView } from "../views/GalleryView";
+import { TrashView } from "./TrashView";
 import { TAG_COLORS } from "../lib/types";
 import { Icon } from "../lib/icons";
 
 export function FileBrowser() {
-  const s = useStore();
+  const s = useFinder((st) => ({
+    entries: st.entries,
+    selection: st.selection,
+    anchor: st.anchor,
+    viewMode: st.viewMode,
+    iconSize: st.iconSize,
+    trashOpen: st.trashOpen,
+    loading: st.loading,
+    error: st.error,
+    listing: st.listing,
+    query: st.query,
+    searchResults: st.searchResults,
+    tagFilter: st.tagFilter,
+    setSelection: st.setSelection,
+    setContext: st.setContext,
+    setTagFilter: st.setTagFilter,
+    runSearch: st.runSearch,
+    toggleSelection: st.toggleSelection,
+    navigate: st.navigate,
+  }));
   const ref = useRef<HTMLDivElement>(null);
 
   // Arrow-key navigation. The step depends on how many cells fit in a row.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (s.trashOpen) return;
       const target = e.target as HTMLElement;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable))
         return;
@@ -84,9 +105,17 @@ export function FileBrowser() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [s.entries, s.selection, s.viewMode, s.iconSize, s]);
+  }, [s.entries, s.selection, s.viewMode, s.iconSize, s.trashOpen, s]);
 
   const tag = TAG_COLORS.find((t) => t.id === s.tagFilter);
+
+  if (s.trashOpen) {
+    return (
+      <main className="browser" ref={ref}>
+        <TrashView />
+      </main>
+    );
+  }
 
   return (
     <main

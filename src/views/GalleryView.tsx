@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useStore } from "../store";
+import { useFinder } from "../store";
 import { api } from "../lib/api";
 import { EntryIcon } from "../components/EntryIcon";
 import { formatDate, formatFullDate, formatSize } from "../lib/format";
@@ -19,7 +19,17 @@ function stageKind(entry: Entry): "image" | "pdf" | "video" | "audio" | "text" |
 }
 
 export function GalleryView() {
-  const s = useStore();
+  const s = useFinder((st) => ({
+    entries: st.entries,
+    selection: st.selection,
+    tags: st.tags,
+    singleClickOpen: st.singleClickOpen,
+    scheduleOpen: st.scheduleOpen,
+    cancelPendingOpen: st.cancelPendingOpen,
+    openEntry: st.openEntry,
+    setQuickLook: st.setQuickLook,
+    setSelection: st.setSelection,
+  }));
   const selected = s.entries.find((e) => s.selection.includes(e.path)) ?? s.entries[0] ?? null;
   const [text, setText] = useState<string | null>(null);
   const stripRef = useRef<HTMLDivElement>(null);

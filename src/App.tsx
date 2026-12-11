@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { applyTheme, useStore } from "./store";
+import { applyTheme, useFinder, useStore } from "./store";
 import { Toolbar } from "./components/Toolbar";
 import { TabBar } from "./components/TabBar";
 import { Sidebar } from "./components/Sidebar";
@@ -14,7 +14,13 @@ import { Icon } from "./lib/icons";
 import { api } from "./lib/api";
 
 function StatusBar() {
-  const s = useStore();
+  const s = useFinder((st) => ({
+    statusText: st.statusText,
+    selection: st.selection,
+    entries: st.entries,
+    clipboard: st.clipboard,
+    cwd: st.cwd,
+  }));
   const selected = s.selection.length;
   const items = s.entries.length;
   const totalSize = s.entries.reduce((acc, e) => acc + (e.is_dir ? 0 : e.size), 0);
@@ -66,7 +72,12 @@ function Toasts() {
 }
 
 export default function App() {
-  const s = useStore();
+  const s = useFinder((st) => ({
+    theme: st.theme,
+    sidebarWidth: st.sidebarWidth,
+    quickLook: st.quickLook,
+    setSidebarWidth: st.setSidebarWidth,
+  }));
   const init = useStore((st) => st.init);
   const [dragging, setDragging] = useState(false);
   const started = useRef(false);
@@ -74,7 +85,13 @@ export default function App() {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    void init();
+    // The window starts hidden (tauri.conf.json) so the desktop never shows
+    // through its transparent surface while WebKit loads. Reveal it once the
+    // startup state has rendered; main.rs keeps a 2 s native fallback in case
+    // the frontend cannot ask.
+    void init().finally(() => {
+      window.setTimeout(() => void api.revealWindow(), 50);
+    });
   }, [init]);
 
   useEffect(() => {
@@ -111,6 +128,9 @@ export default function App() {
   /* ---------------------------------------------------- keyboard shortcuts */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Read the store on each keypress instead of re-binding this listener
+      // every time any state changes (the old dependency was the whole store).
+      const s = useStore.getState();
       const target = e.target as HTMLElement | null;
       const typing =
         !!target &&
@@ -125,6 +145,10 @@ export default function App() {
         if (s.quickLook !== null) return s.setQuickLook(null);
         if (s.context) return s.setContext(null);
         if (s.dialog) return s.setDialog(null);
+        if (s.trashOpen) {
+          if (s.trashSelection.length) return s.setTrashSelection([]);
+          return s.closeTrash();
+        }
         if (s.renaming) return s.setRenaming(null);
         if (s.tagFilter) return s.setTagFilter(null);
         if (s.selection.length) return s.setSelection([]);
@@ -132,6 +156,37 @@ export default function App() {
       }
 
       if (typing) return;
+
+      // The Trash browses trashed items, not files, so it keeps its own verbs
+      // and never runs the folder shortcuts (trash, rename, paste, …).
+      if (s.trashOpen) {
+        if (mod && letter === "a") {
+          e.preventDefault();
+          s.selectAllTrash();
+          return;
+        }
+        if (mod && key.toLowerCase() === "r") {
+          e.preventDefault();
+          void s.loadTrash();
+          return;
+        }
+        if (key === "Delete" || (e.shiftKey && key === "Delete")) {
+          e.preventDefault();
+          s.confirmPurgeTrash(s.trashSelection);
+          return;
+        }
+        if (key === "Enter") {
+          e.preventDefault();
+          if (s.trashSelection.length) void s.restoreTrash(s.trashSelection);
+          return;
+        }
+        if (key === "Backspace") {
+          e.preventDefault();
+          s.closeTrash();
+          return;
+        }
+        return;
+      }
 
       const selected = s.selection;
 
@@ -379,7 +434,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [s]);
+  }, []);
 
   return (
     <div className="app-shell">

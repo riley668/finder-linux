@@ -10,6 +10,8 @@ import type {
   RecentFile,
   RenamePreview,
   RenameRule,
+  TrashEntry,
+  TrashSummary,
   UndoPeek,
   Volume,
 } from "./types";
@@ -140,6 +142,26 @@ export const api = {
   emptyTrash: (): Promise<number> =>
     isTauri ? invoke<number>("empty_trash_cmd") : http<number>("/api/empty-trash", {}),
 
+  /** Everything currently in the Trash, newest first. */
+  trashList: (): Promise<TrashEntry[]> =>
+    isTauri ? invoke<TrashEntry[]>("trash_list") : http<TrashEntry[]>("/api/trash/list"),
+
+  /** Count and total size, for the sidebar badge. */
+  trashSummary: (): Promise<TrashSummary> =>
+    isTauri ? invoke<TrashSummary>("trash_summary") : http<TrashSummary>("/api/trash/summary"),
+
+  /** Put items back where they came from. */
+  trashRestore: (ids: string[]): Promise<number> =>
+    isTauri
+      ? invoke<number>("trash_restore", { ids })
+      : http<number>("/api/trash/restore", { paths: ids }),
+
+  /** Delete items from the Trash for good. */
+  trashPurge: (ids: string[]): Promise<number> =>
+    isTauri
+      ? invoke<number>("trash_purge", { ids })
+      : http<number>("/api/trash/purge", { paths: ids }),
+
   /** Names in `dest` that already exist, so the UI can ask what to do. */
   conflicts: (names: string[], dest: string): Promise<string[]> =>
     isTauri
@@ -257,11 +279,47 @@ export const api = {
       ? invoke<void>("open_with_cmd", { path, app })
       : http<boolean>("/api/open-with", { path, app }).then(() => undefined),
 
-  /** Put the paths on the desktop clipboard so a paste elsewhere yields them. */
-  copyPaths: (paths: string[]): Promise<void> =>
+  /**
+   * Put the paths on the desktop clipboard. By default this publishes the GNOME
+   * file formats so another file manager can paste the files; `asText` copies
+   * just the paths, and `cut` marks a move.
+   */
+  copyPaths: (
+    paths: string[],
+    opts?: { cut?: boolean; asText?: boolean },
+  ): Promise<void> =>
     isTauri
-      ? invoke<void>("copy_paths_cmd", { paths })
-      : http<boolean>("/api/clipboard", { paths }).then(() => undefined),
+      ? invoke<void>("copy_paths_cmd", {
+          paths,
+          cut: opts?.cut ?? false,
+          asText: opts?.asText ?? false,
+        })
+      : http<boolean>("/api/clipboard", {
+          paths,
+          cut: opts?.cut ?? false,
+          as_text: opts?.asText ?? false,
+        }).then(() => undefined),
+
+  /** Connect to an SMB/SSH/FTP/WebDAV server; resolves to its folder. */
+  connectServer: (address: string): Promise<string> =>
+    isTauri
+      ? invoke<string>("connect_server_cmd", { address })
+      : http<string>("/api/connect-server", { address }),
+
+  /** Artwork for a video or Office document, generated on demand if needed. */
+  thumbnail: (path: string): Promise<string | null> =>
+    isTauri
+      ? invoke<string | null>("thumbnail_cmd", { path })
+      : http<string | null>(q("/api/thumbnail", { path })),
+
+  /**
+   * Show the desktop window after the first real frame is ready. It is created
+   * hidden so the transparent surface never exposes the desktop while loading.
+   */
+  revealWindow: async (): Promise<void> => {
+    if (!isTauri) return;
+    await invoke<void>("reveal_window");
+  },
 
   openTerminal: (path: string): Promise<void> =>
     isTauri

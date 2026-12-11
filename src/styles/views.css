@@ -691,3 +691,143 @@ html[data-theme="dark"] .list-row:nth-child(even):not(.selected) {
   font-size: 11.5px;
   line-height: 1.5;
 }
+
+/* ---------------------------------------------------------------- trash view */
+
+.trash-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.trash-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--sep);
+}
+
+.trash-head-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-2);
+}
+
+.trash-head-title strong {
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 620;
+}
+
+.trash-meta {
+  font-size: 11.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.trash-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.trash-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 11px;
+}
+
+.trash-actions .btn:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.trash-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 12px 24px;
+}
+
+.trash-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.7fr) 148px 74px;
+  align-items: center;
+  gap: 12px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--text);
+  user-select: none;
+}
+
+.trash-row + .trash-row {
+  margin-top: 1px;
+}
+
+.trash-row:not(.trash-headrow):hover {
+  background: var(--bg-hover);
+}
+
+.trash-row.selected {
+  background: var(--sel-list);
+  color: var(--accent-text);
+}
+
+.trash-headrow {
+  height: 28px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--sep);
+  border-radius: 0;
+  margin-bottom: 3px;
+}
+
+.trash-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.trash-name .glyph {
+  flex: none;
+  color: var(--accent);
+}
+
+.trash-row.selected .trash-name .glyph {
+  color: inherit;
+}
+
+.trash-where,
+.trash-when {
+  color: var(--text-2);
+  min-width: 0;
+}
+
+.trash-row.selected .trash-where,
+.trash-row.selected .trash-when,
+.trash-row.selected .trash-size {
+  color: inherit;
+}
+
+.trash-size {
+  justify-self: end;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+  white-space: nowrap;
+}

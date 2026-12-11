@@ -1,5 +1,5 @@
 import { Fragment, memo, useMemo, useState } from "react";
-import { useStore } from "../store";
+import { useFinder, useStore } from "../store";
 import { api } from "../lib/api";
 import { Icon } from "../lib/icons";
 import { RowIcon } from "../components/EntryIcon";
@@ -151,7 +151,27 @@ const ListRow = memo(function ListRow({
 });
 
 export function ListView() {
-  const s = useStore();
+  const s = useFinder((st) => ({
+    cancelPendingOpen: st.cancelPendingOpen,
+    doRename: st.doRename,
+    entries: st.entries,
+    groupBy: st.groupBy,
+    moveTo: st.moveTo,
+    openEntry: st.openEntry,
+    renaming: st.renaming,
+    scheduleOpen: st.scheduleOpen,
+    selection: st.selection,
+    setContext: st.setContext,
+    setRenaming: st.setRenaming,
+    setSelection: st.setSelection,
+    setSort: st.setSort,
+    singleClickOpen: st.singleClickOpen,
+    sortDir: st.sortDir,
+    sortKey: st.sortKey,
+    tags: st.tags,
+    toast: st.toast,
+    toggleSelection: st.toggleSelection,
+  }));
   const [expanded, setExpanded] = useState<Record<string, Entry[]>>({});
   const entries = s.entries;
   const groupBy = s.groupBy;

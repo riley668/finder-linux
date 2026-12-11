@@ -14,7 +14,9 @@ pub mod listing;
 pub mod model;
 pub mod preview;
 pub mod store;
+pub mod thumbs;
 pub mod transfer;
+pub mod trashbin;
 pub mod undo;
 pub mod volumes;
 

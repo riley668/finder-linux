@@ -1,5 +1,5 @@
 import { Fragment, memo, useMemo, useState } from "react";
-import { useStore } from "../store";
+import { useFinder, useStore } from "../store";
 import { EntryIcon, LinkBadge } from "../components/EntryIcon";
 import { RenameInput } from "../components/RenameInput";
 import { groupEntries } from "../lib/group";
@@ -108,7 +108,25 @@ const IconItem = memo(function IconItem({
 });
 
 export function IconView() {
-  const s = useStore();
+  const s = useFinder((st) => ({
+    cancelPendingOpen: st.cancelPendingOpen,
+    cwd: st.cwd,
+    doRename: st.doRename,
+    entries: st.entries,
+    groupBy: st.groupBy,
+    iconSize: st.iconSize,
+    moveTo: st.moveTo,
+    openEntry: st.openEntry,
+    renaming: st.renaming,
+    scheduleOpen: st.scheduleOpen,
+    selection: st.selection,
+    setContext: st.setContext,
+    setRenaming: st.setRenaming,
+    setSelection: st.setSelection,
+    singleClickOpen: st.singleClickOpen,
+    tags: st.tags,
+    toggleSelection: st.toggleSelection,
+  }));
   const entries = s.entries;
   const groupBy = s.groupBy;
   const selection = s.selection;
